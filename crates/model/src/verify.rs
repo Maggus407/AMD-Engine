@@ -120,7 +120,7 @@ pub fn check(m: &Model) -> Result<()> {
     }
     // Model::open rejects duplicate names. Together with the census this
     // verifies that every expected tensor is present in its proper place.
-    if let Some(reason) = m.tensors().iter().find_map(mismatch) {
+    if let Some(reason) = m.tensors().iter().find_map(|t| mismatch(t, m.files.len())) {
         return Err(Error(format!("{not_it}: {reason}")));
     }
     let have = census(m);

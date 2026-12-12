@@ -117,8 +117,18 @@ fn layer(m: &Model, cfg: &Config, il: usize) -> Result<Layer> {
 }
 
 impl Weights {
+    /// Open the model at `path`, honouring `AMD_ENGINE_NGRAM` for the table.
     pub fn open(path: impl AsRef<std::path::Path>) -> Result<Weights> {
-        let model = Model::open(path)?;
+        Self::open_with_ngram(path, gguf::locate::ngram().as_deref())
+    }
+
+    /// Open the model at `path`, taking the n-gram table from `ngram` when
+    /// given (see [`Model::open_with_ngram`]).
+    pub fn open_with_ngram(
+        path: impl AsRef<std::path::Path>,
+        ngram: Option<&std::path::Path>,
+    ) -> Result<Weights> {
+        let model = Model::open_with_ngram(path, ngram)?;
         let cfg = Config::from_gguf(&model)?;
         crate::verify::check(&model)?;
         let layers = (0..cfg.n_layer)

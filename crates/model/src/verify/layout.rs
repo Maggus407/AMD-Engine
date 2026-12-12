@@ -65,15 +65,22 @@ fn expected(name: &str) -> Option<(GgmlType, &'static [u64])> {
 }
 
 /// Difference from the current kernel layout, with human-readable shard numbering.
-pub fn mismatch(t: &TensorInfo) -> Option<String> {
+/// `n_files` is the model's file count: the n-gram table lives in the second
+/// shard, or in the last file when a standalone table was appended after the
+/// shards (`--ngram`).
+pub fn mismatch(t: &TensorInfo, n_files: usize) -> Option<String> {
     let Some((ty, dims)) = expected(&t.name) else {
         return Some(format!("unexpected tensor {:?}", t.name));
     };
-    let shard = usize::from(t.name == "per_layer_token_embd.weight");
+    let shard = if t.name == "per_layer_token_embd.weight" {
+        n_files.saturating_sub(1).max(1)
+    } else {
+        0
+    };
     // The one tensor with two published encodings: the per-layer embedding table
     // ships as IQ4_NL in the stock UD-IQ4_XS file and as the original Qwen4
     // BF16 table (copied unchanged from the checkpoint) in the hybrid part-2.
-    // Dims and shard stay pinned for both; everything downstream of load is
+    // Dims stay pinned for both; everything downstream of load is
     // dtype-dispatched, so no kernel path forks on the choice.
     let ty_ok =
         t.ty == ty || (t.name == "per_layer_token_embd.weight" && (t.ty == IQ4_NL || t.ty == BF16));
@@ -109,15 +116,15 @@ fn same_counts_do_not_imply_the_same_layout() {
         ty: Q5_K,
         ..trunk.clone()
     };
-    assert!(mismatch(&trunk).is_none() && mismatch(&draft).is_none());
+    assert!(mismatch(&trunk, 2).is_none() && mismatch(&draft, 2).is_none());
     std::mem::swap(&mut trunk.ty, &mut draft.ty);
-    assert!(mismatch(&trunk).is_some() && mismatch(&draft).is_some());
+    assert!(mismatch(&trunk, 2).is_some() && mismatch(&draft, 2).is_some());
     trunk.ty = IQ4_XS;
     trunk.dims.swap(0, 1);
-    assert!(mismatch(&trunk).is_some());
+    assert!(mismatch(&trunk, 2).is_some());
     trunk.dims.swap(0, 1);
     trunk.shard = 1;
-    assert!(mismatch(&trunk).is_some());
+    assert!(mismatch(&trunk, 2).is_some());
 }
 
 #[test]
@@ -129,16 +136,28 @@ fn per_layer_table_accepts_both_published_encodings() {
         offset: 0,
         ty: IQ4_NL,
     };
-    assert!(mismatch(&t).is_none(), "stock IQ4_NL encoding");
+    assert!(mismatch(&t, 2).is_none(), "stock IQ4_NL encoding");
     t.ty = BF16;
-    assert!(mismatch(&t).is_none(), "hybrid BF16 encoding");
-    // dims and shard stay pinned for both encodings
+    assert!(mismatch(&t, 2).is_none(), "hybrid BF16 encoding");
+    // dims stay pinned for both encodings; the shard is the second file, or
+    // the last when a standalone table was appended after the shards
+    t.shard = 2;
+    assert!(
+        mismatch(&t, 3).is_none(),
+        "standalone table appended by --ngram"
+    );
+    assert!(mismatch(&t, 2).is_some(), "third file in a two-file model");
+    t.shard = 1;
+    assert!(
+        mismatch(&t, 3).is_some(),
+        "shards' own table under an override"
+    );
     t.ty = F32;
-    assert!(mismatch(&t).is_some(), "no third encoding is published");
+    assert!(mismatch(&t, 3).is_some(), "no third encoding is published");
     t.ty = BF16;
     t.dims.swap(0, 1);
-    assert!(mismatch(&t).is_some());
+    assert!(mismatch(&t, 2).is_some());
     t.dims.swap(0, 1);
     t.shard = 0;
-    assert!(mismatch(&t).is_some());
+    assert!(mismatch(&t, 2).is_some());
 }

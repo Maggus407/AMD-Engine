@@ -31,14 +31,30 @@ pub fn shard_paths(path: &Path) -> Vec<PathBuf> {
     vec![path.to_path_buf()]
 }
 
+/// The tensor [`Model::open_with_ngram`] replaces: the per-layer n-gram table.
+pub const PLE_TENSOR: &str = "per_layer_token_embd.weight";
+
 impl Model {
-    /// Open a model from any of its shard paths.
+    /// Open a model from any of its shard paths, honouring `AMD_ENGINE_NGRAM`
+    /// (see [`crate::locate::ngram`]).
     pub fn open(path: impl AsRef<Path>) -> Result<Model> {
+        let ngram = crate::locate::ngram();
+        Self::open_with_ngram(path, ngram.as_deref())
+    }
+
+    /// Open a model from any of its shard paths, taking the n-gram table
+    /// (`per_layer_token_embd.weight`) from `ngram` when given instead of the
+    /// shards. `ngram` is a GGUF holding only that tensor, in any packaging:
+    /// a publisher's standalone table file (split metadata absent or its own)
+    /// works as well as one cut as an extra shard, and in any quantisation
+    /// the census accepts. The base shards keep their split checks; the
+    /// table file has none, and its one tensor replaces the shards'.
+    pub fn open_with_ngram(path: impl AsRef<Path>, ngram: Option<&Path>) -> Result<Model> {
         let paths = shard_paths(path.as_ref());
         if paths.is_empty() {
             return bad("invalid shard count of zero");
         }
-        let files = paths
+        let mut files = paths
             .iter()
             .enumerate()
             .map(|(i, p)| GgufFile::open(p, i))
@@ -57,10 +73,25 @@ impl Model {
                 }
             }
         }
+        let n_base = files.len();
+        if let Some(p) = ngram {
+            let f = GgufFile::open(p, n_base)?;
+            if f.tensors.len() != 1 || f.tensors[0].name != PLE_TENSOR {
+                return bad(format!(
+                    "{}: n-gram file must hold only {PLE_TENSOR}",
+                    f.path.display()
+                ));
+            }
+            files.push(f);
+        }
         let mut index = BTreeMap::new();
         let mut tensors = Vec::new();
-        for f in &files {
+        for (fi, f) in files.iter().enumerate() {
             for t in &f.tensors {
+                // The override's table replaces the shards' own.
+                if ngram.is_some() && fi < n_base && t.name == PLE_TENSOR {
+                    continue;
+                }
                 if index.insert(t.name.clone(), tensors.len()).is_some() {
                     return bad(format!("duplicate tensor {}", t.name));
                 }

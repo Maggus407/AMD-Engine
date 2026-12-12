@@ -223,8 +223,11 @@ fn main() {
         || model::gguf::locate::find_model().unwrap_or_else(|e| die(e)),
         std::path::PathBuf::from,
     );
+    let ngram = arg("--ngram")
+        .map(std::path::PathBuf::from)
+        .or_else(model::gguf::locate::ngram);
     let w = Arc::new(
-        model::Weights::open(&path)
+        model::Weights::open_with_ngram(&path, ngram.as_deref())
             .unwrap_or_else(|e| die(format!("cannot open {}: {e}", path.display()))),
     );
     let mtp = model::verify::mtp_revision(&w.model, w.cfg.n_layer);

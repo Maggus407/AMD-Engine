@@ -50,7 +50,11 @@ fn main() {
         let m = model::gguf::Model::open(&model_path).unwrap_or_else(|e| fail(&e.to_string()));
         model::Config::from_gguf(&m).unwrap_or_else(|e| fail(&e.to_string()));
         let mut count = 0;
-        for diff in m.tensors().iter().filter_map(model::verify::mismatch) {
+        for diff in m
+            .tensors()
+            .iter()
+            .filter_map(|t| model::verify::mismatch(t, m.files.len()))
+        {
             println!("{diff}");
             count += 1;
         }
