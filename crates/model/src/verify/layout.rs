@@ -70,13 +70,26 @@ pub fn mismatch(t: &TensorInfo) -> Option<String> {
         return Some(format!("unexpected tensor {:?}", t.name));
     };
     let shard = usize::from(t.name == "per_layer_token_embd.weight");
-    (t.ty != ty || t.dims != dims || t.shard != shard).then(|| {
+    // The one tensor with two published encodings: the per-layer embedding table
+    // ships as IQ4_NL in the stock UD-IQ4_XS file and as the original Qwen4
+    // BF16 table (copied unchanged from the checkpoint) in the hybrid part-2.
+    // Dims and shard stay pinned for both; everything downstream of load is
+    // dtype-dispatched, so no kernel path forks on the choice.
+    let ty_ok =
+        t.ty == ty || (t.name == "per_layer_token_embd.weight" && (t.ty == IQ4_NL || t.ty == BF16));
+    let expected_ty = if t.name == "per_layer_token_embd.weight" {
+        "IQ4_NL|BF16".to_string()
+    } else {
+        format!("{ty:?}")
+    };
+    (!ty_ok || t.dims != dims || t.shard != shard).then(|| {
         format!(
-            "{:?}: {} {:?} in shard {}, expected {ty} {dims:?} in shard {}",
+            "{:?}: {} {:?} in shard {}, expected {} {dims:?} in shard {}",
             t.name,
             t.ty,
             t.dims,
             t.shard + 1,
+            expected_ty,
             shard + 1
         )
     })
@@ -105,4 +118,27 @@ fn same_counts_do_not_imply_the_same_layout() {
     trunk.dims.swap(0, 1);
     trunk.shard = 1;
     assert!(mismatch(&trunk).is_some());
+}
+
+#[test]
+fn per_layer_table_accepts_both_published_encodings() {
+    let mut t = TensorInfo {
+        name: "per_layer_token_embd.weight".into(),
+        dims: vec![128, 160003584],
+        shard: 1,
+        offset: 0,
+        ty: IQ4_NL,
+    };
+    assert!(mismatch(&t).is_none(), "stock IQ4_NL encoding");
+    t.ty = BF16;
+    assert!(mismatch(&t).is_none(), "hybrid BF16 encoding");
+    // dims and shard stay pinned for both encodings
+    t.ty = F32;
+    assert!(mismatch(&t).is_some(), "no third encoding is published");
+    t.ty = BF16;
+    t.dims.swap(0, 1);
+    assert!(mismatch(&t).is_some());
+    t.dims.swap(0, 1);
+    t.shard = 0;
+    assert!(mismatch(&t).is_some());
 }

@@ -200,7 +200,7 @@ pub struct Weights {
     pub model: Model,
     pub cfg: Config,
     pub token_embd: View,
-    pub ple_table: View, // 160003584 × 128 IQ4_NL (shard 2)
+    pub ple_table: View, // 160003584 x 128, IQ4_NL stock / BF16 hybrid (shard 2)
     pub out_hc_norm: View,
     pub out_hc_down: View,
     pub out_hc_up: View,
