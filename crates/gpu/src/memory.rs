@@ -6,6 +6,46 @@ mod limits;
 pub use keep::{DEVICE_KEEP, device_keep, set_device_keep};
 pub use limits::available_ram;
 
+/// XT55 cap arithmetic: simulated `(device, bar)` heap sizes for a card capped
+/// at `cap` bytes *in total*. Merged heaps (full ReBAR) share the one size;
+/// split heaps keep the BAR window's real size first and the device heap gets
+/// the remainder, so the simulated total is the cap either way. No cap (or a
+/// cap at/above the real total) is the identity. The caller subtracts the
+/// phantom (`real - simulated`) from that heap's budget, flooring at 0.
+fn cap_sizes(dev: u64, bar: u64, merged: bool, cap: Option<u64>) -> (u64, u64) {
+    let Some(cap) = cap else {
+        return (dev, bar);
+    };
+    if merged {
+        let s = dev.min(cap);
+        return (s, s);
+    }
+    let b = bar.min(cap);
+    let d = cap.saturating_sub(b).min(dev);
+    (d, b)
+}
+
+#[cfg(test)]
+mod cap_tests {
+    use super::cap_sizes;
+
+    #[test]
+    fn cap_arithmetic() {
+        // no cap: identity on both topologies
+        assert_eq!(cap_sizes(1000, 800, true, None), (1000, 800));
+        assert_eq!(cap_sizes(1000, 800, false, None), (1000, 800));
+        // merged: the one heap takes the whole cap
+        assert_eq!(cap_sizes(1000, 1000, true, Some(600)), (600, 600));
+        assert_eq!(cap_sizes(1000, 1000, true, Some(2000)), (1000, 1000));
+        // split: BAR keeps its window, device gets the remainder (total == cap)
+        assert_eq!(cap_sizes(24000, 1024, false, Some(8192)), (7168, 1024));
+        // split, cap below the BAR window: BAR takes the whole cap, device 0
+        assert_eq!(cap_sizes(24000, 1024, false, Some(512)), (0, 512));
+        // split, cap above the real total: identity
+        assert_eq!(cap_sizes(24000, 1024, false, Some(99999)), (24000, 1024));
+    }
+}
+
 impl Gpu {
     fn memory_type(&self, heap: Heap) -> Result<u32> {
         let i = match heap {
@@ -57,6 +97,28 @@ impl Gpu {
         {
             budget = budget.min(b.heap_usage[hi].saturating_add(free));
         }
+        // XT55: a --vram-cap-mib cap makes the device heaps look smaller than the
+        // card is (phantom bytes above the cap subtract from the budget), so every
+        // sizing consumer downstream reproduces the capped card's geometry. The
+        // cap is a total: split heaps share it (BAR window first, see cap_sizes).
+        let (size, budget) = if matches!(heap, Heap::Device | Heap::Bar) {
+            let dev_hi = self.heap_index(Heap::Device).unwrap_or(hi as u32) as usize;
+            let bar_hi = self.heap_index(Heap::Bar).unwrap_or(hi as u32) as usize;
+            let (dev_s, bar_s) = cap_sizes(
+                heaps[dev_hi].size,
+                heaps[bar_hi].size,
+                dev_hi == bar_hi,
+                crate::vram_cap(),
+            );
+            let (sim, real) = if heap == Heap::Device {
+                (dev_s, heaps[dev_hi].size)
+            } else {
+                (bar_s, heaps[bar_hi].size)
+            };
+            (sim, budget.saturating_sub(real - sim))
+        } else {
+            (size, budget)
+        };
         Ok(HeapBudget {
             size,
             budget,
@@ -65,7 +127,8 @@ impl Gpu {
     }
 
     /// Unused VRAM outside the host-visible window, from the kernel's counters (`mem_info_vram_*`
-    /// in sysfs); `None` if they cannot be read.
+    /// in sysfs); `None` if they cannot be read. On a full-aperture machine (visible == total,
+    /// as on the engine box since before 2026-12-11) this is ~0 and the caller branch inert.
     pub fn vram_invisible_free(&self) -> Option<u64> {
         self.kernel_free(false)
     }

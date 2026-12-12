@@ -53,6 +53,18 @@ fn main() {
     if let Some(d) = arg("--device") {
         gpu::select_device(&d);
     }
+    if let Some(cap) = arg("--vram-cap-mib") {
+        match cap.parse::<u64>() {
+            Ok(n) if (1..=gpu::VRAM_CAP_MAX_MIB).contains(&n) => {
+                gpu::set_vram_cap(n);
+                eprintln!("amd-engine-server: VRAM cap {n} MiB: simulating a smaller card");
+            }
+            _ => die(format!(
+                "--vram-cap-mib {cap}: MiB of VRAM to simulate (1 to {})",
+                gpu::VRAM_CAP_MAX_MIB
+            )),
+        }
+    }
     opt.host_expert_layers = parsed("--host-expert-layers", "0")
         .parse()
         .ok()

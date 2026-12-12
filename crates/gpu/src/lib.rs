@@ -30,7 +30,9 @@ mod pick;
 pub use error::{Error, Result, lost};
 use error::{FAULT_EXT, VkCtx, check_lost, vk_error};
 pub use memory::*;
-pub use pick::{DeviceInfo, devices, select_device, validate_device};
+pub use pick::{
+    DeviceInfo, VRAM_CAP_MAX_MIB, devices, select_device, set_vram_cap, validate_device, vram_cap,
+};
 mod exec;
 mod staging;
 pub use staging::*;
@@ -70,6 +72,8 @@ impl Heap {
 }
 
 /// Budget of one heap as reported by `VK_EXT_memory_budget` (whole process view of the driver).
+/// Under a `--vram-cap-mib` cap, `size`/`budget` are the *simulated* card's figures while
+/// `usage` stays the driver's real one (it can exceed both); `free()` stays correct.
 #[derive(Clone, Copy, Debug)]
 pub struct HeapBudget {
     pub size: u64,

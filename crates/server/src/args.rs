@@ -11,6 +11,7 @@ amd-engine-server: Qwen4-35B-A3B (UD-IQ4_XS) on a Radeon RX 7900 XTX behind an O
       [--suffix auto|K | --no-suffix] [--shortlist 40960] [--prefill f16|dense|split]
       [--round-log FILE] [--alias NAME] [--temp N] [--top-p N] [--top-k N] [--presence-penalty N]
       [--reasoning-budget N] [--no-tools-note] [--park 3] [--park-budget 4] [--host-cache-budget GIB]
+      [--vram-cap-mib MIB]
 
 Model and endpoint
   --model FILE         first shard of the model (…-00001-of-00002.gguf; the second lies beside it).
@@ -32,6 +33,10 @@ Model and endpoint
   --device INDEX|NAME  the card to open, by its index in --list-devices or a part of its name.
                        Default: the RDNA3 Radeon card with the most VRAM. Any other card is
                        opened as asked and is unverified
+  --vram-cap-mib MIB   simulate a card with only MIB MiB of VRAM: load-time budget
+                       checks (weights fit, vision reserve, allocation gates) behave
+                       as on a card of that size, and a plan that does not fit fails
+                       as it would there. Default: the card's real size
   --host-expert-layers N  experimental, store routed experts of the first N trunk layers in RAM
                           (0 to 40, default 0). GPU reads over PCIe can be much slower.
   --list-devices       print the cards the Vulkan loader offers, and exit
@@ -82,6 +87,7 @@ Environment
   AMD_ENGINE_MODEL     path of the model's first shard (see --model)
   AMD_ENGINE_NGRAM     optional host table, overridden by --ngram
   AMD_ENGINE_DEVICE    the card to open (see --device)
+  AMD_ENGINE_VRAM_CAP_MIB  VRAM cap in MiB (see --vram-cap-mib); invalid values are ignored
   PF_MAX_TOK           prompt tokens per prefill chunk, a multiple of 64 up to 2048.
                        Default 2048 on RX 7900 XTX with f16 and enough VRAM, otherwise 1024.
 
@@ -89,7 +95,7 @@ The model is opened at start and loaded into VRAM by the first chat request (--p
 ";
 
 /// Options that take a value.
-const VALUES: [&str; 32] = [
+const VALUES: [&str; 33] = [
     "--ngram",
     "--park",
     "--park-budget",
@@ -117,6 +123,7 @@ const VALUES: [&str; 32] = [
     "--image-max-tokens",
     "--vision-reserve",
     "--device",
+    "--vram-cap-mib",
     "--alias",
     "--temp",
     "--top-p",
@@ -334,6 +341,12 @@ mod tests {
         assert!(budget(Some("-2".into())).is_err());
         assert_eq!(wait_seconds("--idle-unload", Some("0".into())), Ok(None));
         assert_eq!(check(&args("--ctx 65536 --no-suffix")), Ok(Early::Serve));
+        assert_eq!(check(&args("--vram-cap-mib 8192")), Ok(Early::Serve));
+        assert!(
+            check(&args("--vram-cap-mib"))
+                .unwrap_err()
+                .contains("needs a value")
+        );
         assert_eq!(check(&args("--port 1 --help")), Ok(Early::Help));
         assert_eq!(check(&args("--version")), Ok(Early::Version));
         assert!(
@@ -345,6 +358,21 @@ mod tests {
         // every option of the usage text is known, and the other way round
         for k in VALUES.iter().chain(&FLAGS) {
             assert!(USAGE.contains(k), "{k} is not in the usage text");
+        }
+        // reverse: every option named at a line start in the usage text is known
+        for line in USAGE.lines() {
+            if let Some(rest) = line.strip_prefix("  --") {
+                let k = rest.split_whitespace().next().unwrap();
+                let k = format!("--{k}");
+                // check() special-cases these before the VALUES/FLAGS lookup
+                if k == "--help" || k == "--version" {
+                    continue;
+                }
+                assert!(
+                    VALUES.contains(&k.as_str()) || FLAGS.contains(&k.as_str()),
+                    "{k} is in the usage text but not known"
+                );
+            }
         }
     }
 }

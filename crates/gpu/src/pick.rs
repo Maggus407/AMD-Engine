@@ -36,6 +36,37 @@ fn selector() -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+static VRAM_CAP: OnceLock<u64> = OnceLock::new();
+
+/// Caps the VRAM every later [`crate::Gpu::new`] of this process believes exists
+/// (XT55 `--vram-cap-mib`): [`crate::Gpu::budget`] treats device-heap bytes above
+/// the cap as nonexistent, so load-time sizing (weights spill, pool size)
+/// reproduces a smaller card on a bigger one. First call wins; the env fallback
+/// is `AMD_ENGINE_VRAM_CAP_MIB` (MiB). No cap (or a cap at/above the card) is a no-op.
+pub fn set_vram_cap(mib: u64) {
+    let _ = VRAM_CAP.set(mib.checked_shl(20).unwrap_or(u64::MAX));
+}
+
+/// Upper bound accepted for either cap spelling (MiB): above any real card, so
+/// the checked shift in [`set_vram_cap`] can never wrap into a small cap.
+pub const VRAM_CAP_MAX_MIB: u64 = 262144;
+
+/// The VRAM cap in bytes, if set by [`set_vram_cap`] or the env fallback. The
+/// env value is range-checked (1..=[`VRAM_CAP_MAX_MIB`] MiB, anything else is
+/// ignored like the other env knobs) and resolved once, on first read, into
+/// the same cell the setter writes -- first writer wins, as with the selector.
+pub fn vram_cap() -> Option<u64> {
+    let v = VRAM_CAP.get_or_init(|| {
+        std::env::var("AMD_ENGINE_VRAM_CAP_MIB")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|&mib| (1..=VRAM_CAP_MAX_MIB).contains(&mib))
+            .and_then(|mib| mib.checked_shl(20))
+            .unwrap_or(0)
+    });
+    (*v != 0).then_some(*v)
+}
+
 /// One physical device as the Vulkan loader lists it.
 #[derive(Clone, Debug)]
 pub struct DeviceInfo {
