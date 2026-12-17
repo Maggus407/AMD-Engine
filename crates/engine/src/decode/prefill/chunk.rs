@@ -52,7 +52,7 @@ fn fits_large(gpu: &Gpu, scratch: u64) -> Result<bool> {
 // can share the same heap as scratch. Always leave the allocator's device reserve.
 fn has_room(scratch: u64, device_free: u64, bar_free: Option<u64>) -> bool {
     let bar = PS_ROUND + 16 * u64::from(LARGE / ATT_ROUND) + u64::from(LARGE) * 2048 * 4;
-    let device = scratch + gpu::DEVICE_KEEP;
+    let device = scratch + gpu::device_keep();
     match bar_free {
         None => device_free >= device + bar,
         Some(free) => device_free >= device && free >= bar,
@@ -82,7 +82,7 @@ mod tests {
     #[test]
     fn respect_both_heap_layouts_and_device_reserve() {
         let scratch = 420 << 20;
-        let need = scratch + gpu::DEVICE_KEEP;
+        let need = scratch + gpu::device_keep();
         let bar = Some(32 << 20);
         assert!(has_room(scratch, need, bar));
         assert!(!has_room(scratch, need - 1, bar));

@@ -145,7 +145,19 @@ fn serve(
 ) -> Result<(), Failure> {
     let t_load = Instant::now();
     let g = Gpu::new().map_err(failure)?;
-    let (dw, _) = engine::weights::load_experts(&g, &w.model, opt.reserve, opt.host_expert_layers)
+    // The reserve is the larger of the user's floor and the computed
+    // load-time partition (KV + prefill scratch + fixed buffers), so the
+    // weights gate fails with the weights' own error when they cannot fit
+    // alongside what decoding will allocate anyway.
+    let budgets = engine::budget::Budgets::compute(
+        opt.ctx,
+        opt.hot,
+        opt.kv_q8,
+        Decoder::prefill_plan_bytes(opt.ctx),
+        opt.seqs,
+    );
+    let reserve = opt.reserve.max(budgets.total());
+    let (dw, _) = engine::weights::load_experts(&g, &w.model, reserve, opt.host_expert_layers)
         .map_err(failure)?;
     let mut dec = match Decoder::with_seqs(
         &g,

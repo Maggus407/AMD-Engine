@@ -1,7 +1,9 @@
 //! Heaps as buffers and bump arenas.
 
 use super::*;
+mod keep;
 mod limits;
+pub use keep::{DEVICE_KEEP, device_keep, set_device_keep};
 pub use limits::available_ram;
 
 impl Gpu {
@@ -126,7 +128,7 @@ impl Gpu {
     // -- buffers ------------------------------------------------------------------------------
 
     /// One dedicated allocation holding one buffer. `size` must be < 4 GiB. A device-heap allocation
-    /// that would leave less than [`DEVICE_KEEP`] of the heap's budget fails with
+    /// that would leave less than [`device_keep`] of the heap's budget fails with
     /// [`Error::OutOfBudget`]: radv would grant it and amdgpu would evict buffers (ours or the
     /// compositor's) to GTT, which has hung the card twice (TODO 7.7, 2026-12-05).
     pub fn buffer(&self, heap: Heap, size: u64) -> Result<Buffer> {
@@ -137,7 +139,7 @@ impl Gpu {
         if heap == Heap::Device
             || (heap == Heap::Bar && self.heap_index(heap)? == self.heap_index(Heap::Device)?)
         {
-            self.check_budget(heap, size, DEVICE_KEEP)?;
+            self.check_budget(heap, size, device_keep())?;
         }
         unsafe {
             let usage = vk::BufferUsageFlags::STORAGE_BUFFER
@@ -236,8 +238,6 @@ pub struct Held {
 
 /// Largest single allocation we make (the device limit is 0xfffffffc).
 pub const ARENA_MAX: u64 = 2 << 30;
-/// Device-heap budget that [`Gpu::buffer`] leaves free: room for the desktop to grow while we run.
-pub const DEVICE_KEEP: u64 = 256 << 20;
 /// Alignment of every sub-allocation.
 pub const ALIGN: u64 = 256;
 
