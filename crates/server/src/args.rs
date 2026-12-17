@@ -63,8 +63,8 @@ Requests (both off by default)
 Generation (the defaults are the measured configuration)
   --kv q8|f16          K/V format. Defaults to f16 through --ctx 65536, q8 above it,
                        before dividing the context between sequences. Pin for comparisons.
-  --kv-hot N           GPU ring tokens per sequence at --ctx 262144. Multiple of 1024
-                       from 4096 to 261120. Larger rings require more VRAM.
+  --kv-hot N           GPU ring tokens per sequence at tiered contexts (above 131072). Multiple of
+                       1024 from 4096 to 1024 below --ctx. Larger rings require more VRAM.
   --spec N             draft tokens per round, 0 to 3 (2)
   --margins A,B[,C]    acceptance margins of the drafts (0.5,1); --no-margins: none
   --call-margins A,B,C inside tool calls: 3 MTP drafts verified by these margins (0.5,1,2 with --suffix
@@ -244,14 +244,19 @@ pub fn kv_format(ctx: u32, explicit: Option<&str>) -> Result<bool, String> {
 }
 
 pub fn kv_hot(ctx: u32, value: &str) -> Result<u32, String> {
-    if ctx != 262144 {
-        return Err("--kv-hot requires --ctx 262144".into());
+    if ctx <= 131072 {
+        return Err("--kv-hot requires a tiered --ctx above 131072".into());
     }
     value
         .parse::<u32>()
         .ok()
         .filter(|&n| (engine::attn::HOT_MIN..ctx).contains(&n) && n.is_multiple_of(1024))
-        .ok_or_else(|| format!("--kv-hot {value}: expected a multiple of 1024 from 4096 to 261120"))
+        .ok_or_else(|| {
+            format!(
+                "--kv-hot {value}: expected a multiple of 1024 from 4096 to {}",
+                ctx - 1024
+            )
+        })
 }
 
 /// Validate against the mandatory resident planes before opening the model or device.
@@ -299,6 +304,10 @@ mod tests {
         for bad in ["0", "3072", "4097", "262144", "-1", "abc"] {
             assert!(kv_hot(262144, bad).is_err());
         }
+        assert_eq!(kv_hot(393216, "392192"), Ok(392192));
+        assert!(kv_hot(393216, "393216").is_err());
+        assert_eq!(kv_hot(524288, "523264"), Ok(523264));
+        assert!(kv_hot(524288, "524288").is_err());
         assert!(kv_hot(131072, "65536").is_err());
     }
 
