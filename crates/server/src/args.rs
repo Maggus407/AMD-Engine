@@ -21,13 +21,13 @@ Model and endpoint
   --print-config       print the host table and settings as JSON and exit without using the GPU
   --host ADDR          address to listen on (127.0.0.1)
   --port N             port to listen on (8090)
-  --ctx N              context in tokens: 65536, 98304, 131072 or 262144 (131072); 16384 and 32768
-                       leave more VRAM to the desktop and have not been measured yet
+  --ctx N              context in tokens: 65536, 98304, 131072, 262144, 393216 or 524288 (131072);
+                       16384 and 32768 leave more VRAM to the desktop and have not been measured yet
   --seqs N             conversations kept on the card side by side, 1 or 2 (1). With 2 a request
                        that continues either of them starts without a copy, and two requests are
                        served at once (a long answer and the request behind it share the card;
-                       a third request waits). They share the card memory of one: at --ctx 262144
-                       each keeps 262144 tokens with a smaller part of them on the card, below
+                       a third request waits). They share the card memory of one: above --ctx 131072
+                       each keeps the full context with a smaller part of it on the card, below
                        that each has half of --ctx
   --device INDEX|NAME  the card to open, by its index in --list-devices or a part of its name.
                        Default: the RDNA3 Radeon card with the most VRAM. Any other card is
@@ -283,7 +283,7 @@ mod tests {
     fn kv_boundaries() {
         assert_eq!(kv_format(65536, None), Ok(false));
         assert_eq!(kv_format(98304, None), Ok(true));
-        for ctx in [65536, 98304, 131072, 262144] {
+        for ctx in [65536, 98304, 131072, 262144, 393216, 524288] {
             assert_eq!(kv_format(ctx, Some("q8")), Ok(true));
             assert_eq!(kv_format(ctx, Some("f16")), Ok(false));
         }

@@ -73,8 +73,10 @@ fn main() {
         "131072" => 131072,
         // tiered K/V cache (TODO T2): the K/V history in host memory, a ring of it on the card
         "262144" => 262144,
+        "393216" => 393216,
+        "524288" => 524288,
         o => die(format!(
-            "--ctx {o}: 16384, 32768, 65536, 98304, 131072 or 262144"
+            "--ctx {o}: 16384, 32768, 65536, 98304, 131072, 262144, 393216 or 524288"
         )),
     };
     let kv = arg("--kv");
