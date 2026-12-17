@@ -5,6 +5,9 @@ what changes for someone who uses the engine.
 
 ## Unreleased
 
+- Added 393,216 and 524,288-token contexts on one card. `--kv-hot` now works
+  at any tiered context above 131,072. Tested with Q8 K/V on one RX 7900 XTX;
+  see the longer-context numbers in `docs/benchmarks.md`.
 - Added `POST /unload`, pending counts and per-sequence context reporting with contributions
   from [Lele7663 in PR #12](https://github.com/Maggus407/AMD-Engine/pull/12).
   Unloads have a separate queue and an optional `--unload-timeout`. A stopped worker
