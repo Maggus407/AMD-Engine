@@ -1,6 +1,6 @@
 # Benchmarks and tests
 
-[Current results](../README.md#performance) · [Vision](#vision) · [Subagents](#subagents) · [Run the benchmark](#benchmark) · [Tests](#tests) · [Retrieval](#long-context-retrieval) · [Earlier measurements](#earlier-measurements)
+[Current results](../README.md#performance) · [Vision](#vision) · [Subagents](#subagents) · [Run the benchmark](#benchmark) · [Tests](#tests) · [Retrieval](#long-context-retrieval) · [Longer contexts](#longer-contexts) · [Earlier measurements](#earlier-measurements)
 
 ## How to read the results
 
@@ -180,6 +180,61 @@ python3 -I tools/needle-report.py gate.jsonl
 This is an occasional check, not part of `./check.sh`. Details: `TODO.md` section NR and
 `bench/PROTOCOL.md`.
 
+## Longer contexts
+
+One RX 7900 XTX on the free card, `--kv q8 --preload`, auto ring, one
+sequence, cold prompts, greedy, 256 generated tokens. Timings are from the
+server.
+
+| Context | Prompt tokens | Prefill | Decode |
+| --- | ---: | ---: | ---: |
+| 262144 | 141,806 | 4,737 tok/s | 253 tok/s |
+| 262144 | 255,421 | 4,216 tok/s | 258 tok/s |
+| 393216 | 141,806 | 4,705 tok/s | 253 tok/s |
+| 393216 | 284,373 | 3,889 tok/s | 237 tok/s |
+| 393216 | 385,247 | 3,306 tok/s | 243 tok/s |
+| 524288 | 141,806 | 4,669 tok/s | 252 tok/s |
+| 524288 | 284,373 | 3,780 tok/s | 237 tok/s |
+| 524288 | 429,695 | 2,976 tok/s | 242 tok/s |
+| 524288 | 510,623 | 2,664 tok/s | 223 tok/s |
+
+With `--seqs 2`:
+
+| Context | Prompt tokens | Prefill | Decode |
+| --- | ---: | ---: | ---: |
+| 262144 | 255,421 | 3,255 tok/s | 242 tok/s |
+| 262144, `--kv-hot 106496` | 255,421 | 4,246 tok/s | 249 tok/s |
+| 393216 | 385,247 | 2,370 tok/s | 223 tok/s |
+| 524288 | 510,623 | 1,878 tok/s | 206 tok/s |
+
+The card usage stays close to 256K: weights are 19,555 MiB and device memory
+listed 21,710–21,717 MiB in the single-sequence runs, and 21,718 MiB for the
+two-sequence 512K run. The K/V history is in host memory: 2,992, 4,488 and
+5,984 MiB per sequence at 256K, 384K and 512K. Load time was 4.6–5.0 s. At
+256K without `--kv-hot` the two rings are 41,984 tokens each. The K/V format is
+Q8_0 for both K and V; moving old blocks to host memory does not change the
+computation.
+
+At 262144 the six benchmark workloads (`copy`, `long`, `reason`, `long80k`,
+`long128k`, `long250k`, seeds 1 and 2) produced the same `text_hash` values as
+the master build. At 393216 and 524288 `long128k` and `long250k` also matched
+master's 262144 hashes. A repeat run at 262144 matched master's decode speed:
+285.9/322.6/298.7 tok/s for copy/long/reason against 286.4/322.9/298.7 on
+master. Needle checks at 5%, 25%, 50%, 75% and 95% depth found 5 of 5 at
+250,101 (256K), 377,175 (384K) and 505,011 (512K) prompt tokens. Warm
+continuations restored all but 16 prompt tokens (about 80 ms), and a middle
+edit restored the previous checkpoint (139,264 cached tokens at 384K and
+208,896 at 512K), then reprocessed 160,921 or 240,242 tokens.
+
+One later 512K two-slot stress run after a long benchmark session hit an
+amdgpu compute-ring timeout and reset; it was not repeated. The 512K two-slot
+run above and all single-sequence runs completed.
+
+Above 131072, context sizes must be multiples of 131072 tokens because the
+indexer top-k runs in 32,768-block slices; 320K and 448K are refused. A 1M
+context is sized by the engine's memory tests but was not run and is not
+exposed by the server.
+
 ## Earlier measurements
 
 These tables preserve older runs with different kernels, cache histories and
@@ -219,55 +274,6 @@ The prefill and time-to-first-token columns were measured with `--prefill split`
 | 20K (19,505 tokens) | 131072 | 5,199–5,244 tok/s | about 3.7 s |
 | 128K (127,998 tokens) | 131072 | 5,024–5,031 tok/s | about 25 s |
 | 250K (249,978 tokens) | 262144 | 4,710–4,712 tok/s | 53 s |
-
-### 384K and 512K
-
-One RX 7900 XTX on the free card, `--kv q8 --preload`, auto ring, one
-sequence, cold prompts, greedy, 256 generated tokens. Timings are from the
-server.
-
-| Context | Prompt tokens | Prefill | Decode |
-| --- | ---: | ---: | ---: |
-| 262144 | 141,806 | 4,737 tok/s | 253 tok/s |
-| 262144 | 255,421 | 4,216 tok/s | 258 tok/s |
-| 393216 | 141,806 | 4,705 tok/s | 253 tok/s |
-| 393216 | 284,373 | 3,889 tok/s | 237 tok/s |
-| 393216 | 385,247 | 3,306 tok/s | 243 tok/s |
-| 524288 | 141,806 | 4,669 tok/s | 252 tok/s |
-| 524288 | 284,373 | 3,780 tok/s | 237 tok/s |
-| 524288 | 429,695 | 2,976 tok/s | 242 tok/s |
-| 524288 | 510,623 | 2,664 tok/s | 223 tok/s |
-
-With `--seqs 2` and the auto ring, the same ceiling prompts ran:
-
-| Context | Prompt tokens | Prefill | Decode |
-| --- | ---: | ---: | ---: |
-| 262144, `--kv-hot 106496` | 255,421 | 4,246 tok/s | 249 tok/s |
-| 393216 | 385,247 | 2,370 tok/s | 223 tok/s |
-| 524288 | 510,623 | 1,878 tok/s | 206 tok/s |
-
-The card usage stays close to 256K: weights are 19,555 MiB and device memory
-listed 21,710–21,718 MiB at all three sizes. The K/V history is in host memory:
-2,992, 4,488 and 5,984 MiB per sequence at 256K, 384K and 512K. Load time was
-4.6–4.9 s. Two sequences at 256K without `--kv-hot` use 41,984-token rings and
-gave 3,255 tok/s prefill and 242 tok/s decode on the 255,421-token prompt.
-The K/V format is Q8_0 for both K and V; moving old blocks to host memory does
-not change the computation.
-
-At 262144 the six benchmark workloads (`copy`, `long`, `reason`, `long80k`,
-`long128k`, `long250k`, seeds 1 and 2) produced the same `text_hash` values as
-the master build. At 393216 and 524288 `long128k` and `long250k` also matched
-master's 262144 hashes. Decode speed at 262144 was unchanged: 285.9/322.6/298.7
-tok/s for copy/long/reason against 286.4/322.9/298.7 on master. Needle checks at
-5%, 25%, 50%, 75% and 95% depth found 5 of 5 at 250,101 (256K), 377,175 (384K)
-and 505,011 (512K) prompt tokens. Warm continuations restored all but 16 prompt
-tokens (about 80 ms), and a middle edit restored the previous checkpoint:
-139,264 cached tokens at 384K and 208,896 at 512K.
-
-Above 131072, context sizes must be multiples of 131072 tokens because the
-indexer top-k runs in 32,768-block slices; 320K and 448K are refused. A 1M
-context is sized by the engine's memory tests but was not run and is not
-exposed by the server.
 
 ### Time to first token in a running conversation
 

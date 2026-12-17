@@ -33,8 +33,8 @@ what changes for someone who uses the engine.
   paths. The comparison tool understands older host-cache metadata.
 
 - Added experimental `--seqs 2` for two resident conversations and overlapping
-  text generation. The default remains one. At `--ctx 262144` each conversation
-  keeps the full context. Smaller contexts are split between the two.
+  text generation. The default remains one. Above 131072 each conversation
+  keeps the full context. At 131072 and below the context is split between the two.
 - Fixed stale pending-request counts after worker loss and preserved the original
   engine error for queued work held by a preloaded worker. A cancelled prefill
   counts only the prompt tokens actually decoded. Added
