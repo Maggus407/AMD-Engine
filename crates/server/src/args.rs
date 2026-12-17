@@ -27,8 +27,8 @@ Model and endpoint
                        that continues either of them starts without a copy, and two requests are
                        served at once (a long answer and the request behind it share the card;
                        a third request waits). They share the card memory of one: above --ctx 131072
-                       each keeps the full context with a smaller part of it on the card, below
-                       that each has half of --ctx
+                       each keeps the full context with a smaller part of it on the card; at 131072
+                       and below each has half of --ctx
   --device INDEX|NAME  the card to open, by its index in --list-devices or a part of its name.
                        Default: the RDNA3 Radeon card with the most VRAM. Any other card is
                        opened as asked and is unverified
