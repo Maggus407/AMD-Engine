@@ -383,16 +383,15 @@ impl XtxSparse {
 
 #[cfg(all(feature = "xtx-sparse", not(feature = "kernel-tuning")))]
 fn eligible(name: &str) -> bool {
-    name.split_once(" (")
-        .map_or(name, |(model, _)| model)
-        .ends_with("RX 7900 XTX")
+    let n = name.split_once(" (").map_or(name, |(model, _)| model);
+    n.ends_with("RX 7900 XTX") || n.ends_with("RX 7900 XT")
 }
 
 #[cfg(all(test, feature = "xtx-sparse", not(feature = "kernel-tuning")))]
 #[test]
-fn xtx_only() {
+fn navi31_eligible() {
     assert!(eligible("AMD Radeon RX 7900 XTX (RADV NAVI31)"));
-    assert!(!eligible("AMD Radeon RX 7900 XT (RADV NAVI31)"));
+    assert!(eligible("AMD Radeon RX 7900 XT (RADV NAVI31)"));
     assert!(!eligible("AMD Radeon RX 7800 XT (RADV NAVI32)"));
     assert!(!eligible("AMD Radeon RX 7900 XTXM"));
 }
