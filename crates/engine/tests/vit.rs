@@ -22,6 +22,27 @@ fn mmproj() -> Option<gguf::Model> {
     gguf::Model::open(p).ok()
 }
 
+#[test]
+#[ignore = "needs the GPU and vision projector"]
+fn refused_tower_parameters_release_streamed_tiles() {
+    use gpu::{Error, Heap};
+    let m = mmproj().expect("vision projector");
+    let mut gpu = Gpu::new().unwrap();
+    let held = |g: &Gpu| {
+        [Heap::Device, Heap::Host, Heap::Bar].map(|h| (g.held(h).bytes, g.held(h).buffers))
+    };
+    let before = held(&gpu);
+    gpu.set_vram_cap(Some(1 << 20));
+    assert!(matches!(
+        Vit::with_scratch(&gpu, &m, 1024, Home::Stream, false),
+        Err(Error::OutOfBudget {
+            heap: Heap::Device,
+            ..
+        })
+    ));
+    assert_eq!(held(&gpu), before);
+}
+
 fn cosine(a: &[f32], b: &[f32]) -> f64 {
     let dot = |x: &[f32], y: &[f32]| {
         x.iter()
@@ -108,8 +129,7 @@ fn tower_vs_reference() {
             );
             let d = diff(&got, &want);
             let cos = cosine(&got, &want);
-            // every bit of the embeddings as one number: an image must not change when the tower learns
-            // something else (TODO AV5 compared it before and after the frame-pair patch embedding)
+            // Compare image embeddings bit for bit across builds.
             let bits = got.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, v| {
                 (h ^ v.to_bits() as u64).wrapping_mul(0x0000_0100_0000_01b3)
             });

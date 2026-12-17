@@ -17,10 +17,21 @@ uncommitted 8.2 work; what is already built is listed under "Already built" and 
 
 | File | What it gives you |
 | --- | --- |
+| [SWARM experiment](research/2026-12-13-swarm-xtx.md) | Local XTX replay, parent protection and fork checkpoints. Experimental only. Open SWARM gates are listed separately. |
+| [N-gram gather results](research/2026-12-13-ngram-gather.md) | Direct writes, bounded reuse and prefetch. R9700 host lookup fell to 4.6–4.8 µs per round with 30 matched generations. XTX release check pending. |
+| [N-gram loader validation](research/2026-12-13-ngram-validation.md) | BF16 row checks, prompt locality and the initial R9700 loader controls |
 | `research/00-context-and-targets.md` | model files, byte budget per token, ceiling, llama.cpp baseline, machine, standing constraints |
 | `TODO-history.md` | how each subsystem was built and measured; the decisions log up to 2026-12-07 |
 | `research/2026-12-07-implementation-guide.pdf` | the work packages behind sections B–G, their merge gates and references |
 | `bench/PROTOCOL.md` | benchmark conditions that make numbers comparable with the baseline |
+| [Radeon 7000 implementation plan](todo/2026-12-12-radeon-7000.md) | [Per-GPU specifications](research/2026-12-12-radeon-7000.md), [experimental host placement](docs/rdna3-placement.md), and the [XTX review results](todo/2026-12-12-radeon-7000.md#placement-review). General automatic configuration remains proposed. |
+| [N-gram implementation plan](todo/2026-12-12-ngram.md) | [PR #11 review and measurements](research/2026-12-12-pr11-ngram.md), portable table loading, CPU gathers, shared RAM budgets and likely follow-ups from issue #10. |
+| [Long-context quality · LQ1–LQ14](todo/2026-12-12-long-context-quality.md) | Reproducible retrieval, QSA diagnostics, evidence replay and verification on the XTX. [LQ4 numerical audit](research/2026-12-13-numerical-attribution.md) covers the six 80K regressions. Direct R9700 validation remains open. |
+| [Quality implementation · QI1–QI6](todo/2026-12-12-long-context-quality.md#quality-implementation) | Start with native Qwen4 tokenization. Test CPU evidence replay, selective QSA, mixed KV precision and adaptive verification before combining Fast and Quality profiles. |
+| [Harness follow-ups · H13–H33](todo/2026-12-15-harness.md) | Continues H00–H12 ([matrix](docs/harness/progress.md)). [H13](docs/harness/h13.md) counted 896 failures in 4,334 classified executions. [H14](docs/harness/h14.md) reduced six prompt sequences to one per task across both transports. [H15](docs/harness/h15.md) passed 5/5 same-build checks and detected both faults 5/5 each. **H16–H19 implemented and measured, failed quality review on 2026-12-16.** H16 resolved 16/20. H17 Gym tool failures rose from 95/490 to 101/504. H18 requests per resolution rose from 11.71 to 12.71. H16–H18 stay opt-in. With all three off, H19 spent 64.46% outside the model at 4K with 20,000 files in the final run (target ≤10%). [Recheck after refactoring and fix remaining issues](todo/2026-12-15-harness.md#deferred-quality-fixes-for-h16-to-h19). H20 remains opt-in. [Five open H20 findings](todo/2026-12-16-h20.md) cover Main slowdown, blocked-tool latency, routing validation, the paired benchmark matrix and missing follow-up actions in the default build. |
+| [Harness stabilisation and model independence · H00.06, H00.5](todo/2026-12-16-h00.md) | 30 steps in German, worked on branch `feat/h00-harness`. Steps 01 to 07 done 2026-12-16: build state A is `e57b2b8` (tag `h00-a`), [record](docs/harness/h00-06/state-a.md), [coverage](docs/harness/h00-06/coverage.md), [32 findings](docs/harness/h00-06/findings.md), [baseline](docs/harness/h00-06/baseline.md) with 49 of 50 GPU gates passing, [test environment](docs/harness/h00-06/test-environment.md) with an observer for files, processes and network. F12 (unstable CI test) and F23 (permit after an unload) fixed. [Step 05](docs/harness/h00-06/side-effects.md) found no download, model change or update, and fixed F24: a project could start a program through its Git configuration. [Step 06](docs/harness/h00-06/user-work.md) fixed F26: `agent apply` overwrote a change saved at the same moment. [Step 07](docs/harness/h00-06/session-store.md) fixed F29, a damaged session silently replaced by an empty one, and added a copy and a way back to every upgrade (history format 5). Next is step 08. [Three open points](todo/2026-12-16-h00.md#offene-punkte-aus-erledigten-schritten) from steps 06 and 07: power loss, F31 (long sessions get slower) and F32 (disk blocks on ext4). |
+| [Tool routing · TR00–TR18](todo/2026-12-15-tool-routing.md) | Tool registry, BM25 and Blink selection, native actions and cache strategies for the agent. Merged 2026-12-16, routing off by default. Showing all tools solved 24/24 tasks, five selected ones 22 to 23. [Report](docs/tool-routing-report.md), [contract](docs/tool-routing-contract.md). TR10 matched cold prefill batches for greedy tool requests. All 94 pairs agreed on text and calls with all 74 cache hits retained. [Open findings TR11–TR18](todo/2026-12-15-tool-routing.md#open-findings--tr11tr18) include unmeasured refusal handling (TR11) and missed searches for hidden tools (TR12). |
+| [Qwen4 model support · QM01–QM43](todo/2026-12-13-qwen4-models.md) | Proposed work outside the current queue. Protect UD-IQ4_XS, qualify a second quantization, then adapt the engine to another verified model size. |
 | `research/01`–`05` | model spec, toolchain, prior art, memory plan (specs from reading; the parity tests are the truth) |
 
 ## Where the engine stands (2026-12-07)
@@ -94,8 +105,9 @@ benchmarks or memory spill.
 
 ## Rules
 
-- No GPU workload while a model is loaded or the user is working at the machine: check VRAM, `llm down`,
-  afterwards `llm up`. After an unexplained GPU reset no rerun from the desktop.
+- Check VRAM first. Do not start a GPU workload while another model is loaded. Use `llm down`
+  to free the card and `llm up` to restore it. Desktop activity does not block or pause tests.
+  After an unexplained GPU reset no rerun from the desktop.
 - Tags on every box: `host` = no GPU needed · `card` = needs the free GPU · `console` = from a text console
   only (it has reset the desktop) · `sudo` = the user runs it.
 - A kernel is not faster until it matches the CPU reference; a change of number format passes
@@ -116,6 +128,139 @@ benchmarks or memory spill.
   M1 that is `bench/results/B7-20261207-181856/` (new MTP block); B7's own run is on the old block.
 - Never modify `~/llama.cpp`, `~/strata-Qwen/repo`'s working tree or the `qwen4-35b` route. hipEngine: ideas
   only. Everything under `/home`. Context 65536, 131072 or 262144 (T2); tests, gates and benchmarks at 131072.
+
+---
+
+## RA — Release audit of 2026-12-13 (last 31 commits, public issues #1 #8 #13)
+
+The user's task: what was overlooked in the last 20–30 commits that can become a flaw or an issue report,
+with the closed GitHub issues. Audited `f9d2d9b..release/unload-spec-20261213` (public as `33151a4`) and the
+master-only `8e44fdf`. The original audit was static. The completed boxes include follow-up tests on
+2026-12-14. "Confirmed" meant the code path was traced. Suspected effects still need a run. File and line numbers
+are those of `b30a3a9`. No path to silently wrong tokens was found in session, cache, rollback or tier
+logic; unload races, the `pending` counter, the GGUF parser, the n-gram replacement checks and the gather
+cache were traced and found in order.
+
+Follow-up on 2026-12-14 (local XTX, master through `5db63ed`). The original observations below
+describe the audited revision. The remaining external checks are the reporter's #13 result and
+a real ReBAR run. Keep both Q8 thresholds unchanged.
+Published [`12b4a82`](https://github.com/Maggus407/AMD-Engine/commit/12b4a82d101f4572f18e61ca9c9d41d2189daede).
+The final build matched all 15 generation hashes at 131072 and the seven-set quality report.
+Copy decode was down 0.015% on the first pair and up on the repeat. No speed claim.
+
+- RA4. `31d78b9` adds the pipeline assertion and an inexact two-slot test. Broad
+  `precise` changes produced 2,399 differing positions on the XTX and were discarded. Limiting
+  the annotations to selected reductions and gate arithmetic matched 32 original plain-step
+  signatures. The full window test differed at 0 of 2,400 positions. One long-prompt
+  generation still changed. `5db63ed` isolates the attention additions from their dot
+  products. The isolated reduction matched all five long-prompt seeds.
+- RA9–12. `66a698c` caps shared VRAM and host allocations, rechecks prefill capacity at each
+  load, keeps short tails on the prefill path, treats host allocation failures as refusals
+  and weighs replay cost and recency. A full shelf skips apparent rewrites with a matching
+  recent passage. Complete rewrites remain indistinguishable from new conversations.
+  The tiered switch test covered a 128-token extension and the returning branch reused
+  11,611 of 11,611 tokens. Shared BAR arithmetic has host tests only on this machine.
+- RA13–14 and RA18. `e1c5171` separates unload admission, skips abandoned commands, adds a
+  timeout and overload headers, seeds required tools and ends the budget at a call token.
+  Image handling runs off the async runtime. Flag and startup validation have local checks.
+- RA15–17. `1baba94` redacts endpoint metadata and compares older host-cache settings,
+  updates the setup guide and PR credits, and adds model-free HTTP coverage, tuning tests
+  and optional feature builds. No changes to historical authorship or PR ancestry.
+
+- [x] RA1 `host` **Reconcile master with the published tree.** On 2026-12-14 the sanitized
+  `b30a3a9` tree matched public `33151a4`. Reverted `8e44fdf` in `d8cd97c` and merged the release
+  including `91fdec1` in `1dc75da`. The publisher verifies the last public and source pair and source
+  ancestry. `bash tools/publish/test.sh` exercises a divergent branch and the dry run passed.
+- [x] RA2 `card` **Reject the revised Q8 writer and dense default for this release.** On the local XTX,
+  the released writer and F16 prefill at 2048 passed 7/7. The revised writer passed 6/7 at F16 2048
+  and 5/7 at dense 1024. Dense missed the top-choice count by one each on deep text and deep chat.
+  At 131072, first-run long prefill medians were 5144 and 3666 tok/s for released and dense.
+  All 15 dense output hashes changed, so keep the previous reference. The standalone scoring gate
+  remains in `afb732f`. See `bench/results/RA-xtx-20261214/` for the runs and hash comparisons.
+  **Open cache discrepancy:** the unchanged writer exceeds the separate step-only maximum KL limit
+  (0.287420 versus 0.25). The revised writer scored 0.242. Neither clears both tests. Keep both
+  thresholds and require both checks before adopting a replacement.
+- [x] RA3 `host` **Make speculative parity and build details reproducible.** The owner already
+  [requested a retest and versions](https://github.com/Maggus407/AMD-Engine/issues/13#issuecomment-7671783799).
+  As of 2026-12-14 there is no reporter reply. The large mismatch suggests a compiler or driver
+  difference but does not establish a cause. `bash tools/check-spec.sh` runs the three parity tests.
+  Both binaries identify the commit, GPU load logs include driver and glslang information, and
+  the new issue template asks for these details. All three passed on the XTX with Mesa 26.3.1 and
+  glslang 16.6.0, with zero differing positions in 2400. Reporter confirmation remains outstanding.
+- [x] RA4 `card` **The pattern of #13 is still in default paths (suspected).** Every other window kernel
+  runs a different pipeline specialisation than the plain step, without `precise`: the skeleton with NCOL =
+  cols for Q6_K and Q8_0 including the LM head (`kernels/inc/matvec.glsl:70-111`), wave64 and the
+  virtual-lane form at 4 columns, `hc_down_q8_0.comp`, `attn_score_win.comp`, GDN step against window
+  shaders. `kernels/mvr_q4_k.comp:15-17` records the same pattern 1 ulp off on this machine before `precise`.
+  The new CI test checks only the pure function `skeleton_columns`; `mv_unrolled_slots` uses exactly
+  representable sums, so it checks addressing, not order; there is no host assert that unroll implies
+  ncol 1. Closes with: `precise` or shared pipelines there (bits unchanged in `mv_cols`, `window_vs_steps`),
+  the assert, and a case with inexact sums.
+- [x] RA5 `host` **Apply the image limit per turn.** The HTTP test accepts 17 images over two
+  turns, rejects the same input in one turn and counts all cells. Queued normalized pixels remain
+  bounded. A host test checks identical reconstructed pixels and context exhaustion. The XTX served
+  all 17408 image tokens, then reused 17483 of 17484 prompt tokens on repeat.
+- [x] RA6 `host` **Map top-level medium effort to high.** Checked both request parsing and
+  the rendered prompt with the real tokenizer and chat template.
+- [x] RA7 `host` **Report stopped workers.** Health and unload return 503 for a terminal failure.
+  A device selection check runs before binding. Simulated fatal and recoverable failures pass on CPU.
+- [x] RA8 `host` **Find checkout models and identify failing shards.** Confirmed discovery from
+  a crate directory with an isolated home. Missing and truncated shard tests name the second file.
+  The repository ignores `/models/` and the publisher leaves that directory alone.
+- [x] RA9 `card` **Under Resizable BAR the GTT-spill cap is skipped (path confirmed, effect suspected).**
+  `crates/gpu/src/memory.rs:38-54` applies the kernel-counter cap only where the BAR and device heaps
+  differ. This machine has no ReBAR, so the path has never run; most outside machines have it. The comment
+  at `:116-118` names GTT spill as what hung the card twice. Needs a ReBAR machine or a reporter.
+- [x] RA10 `host` **The 2048-token chunk is latched for the process (confirmed).**
+  `decode/prefill/chunk.rs:26-41` (`OnceLock`): after an idle unload a reload with less free VRAM fails with
+  503 until restart where 1024 would fit. The same VRAM-dependent choice decides whether a prompt tail of
+  1025–1047 tokens modulo 2048 runs as f32 steps or inside an F16 chunk, so equal runs can differ with the
+  desktop's load (mechanism confirmed, size needs a run).
+- [x] RA11 `host` **A host allocation failure in a park or checkpoint stops the server for good (path
+  confirmed, trigger suspected).** `spec/session.rs:120-129` accepts only `OutOfBudget{Host}`; a failed
+  `vkAllocateMemory` is `Error::Vk` and ends in `broken`. At both allocation sites (`decode/ckpt/park.rs:99-105`,
+  `decode/ckpt.rs:170-177`) nothing has been modified yet, so it can be a refusal. The pre-check uses the
+  Vulkan host-heap budget, not `MemAvailable`: likeliest on 32 GB machines at 262144.
+- [x] RA12 `host` **The shelf evicts the main conversation first (confirmed; the complaint of issue #8
+  returns).** `spec/shelf.rs:298-312` is LRU by count: `--park 3` with four sub-agents drops the long main
+  conversation, which is then read again in full. A history rewrite or compaction parks a dead copy of the
+  old version as most recent (`spec/resume.rs:65`) and evicts a live conversation inside the documented
+  capacity. The payload reuse of `a5fad54` needs an identical token count (`decode/ckpt/park.rs:81-84`), so
+  it never fires once a conversation took a turn. Closes with: a policy that weighs replay cost, no park of
+  a rewritten copy, and a CPU model test of the `resume()` decisions (main + 4 sub-agents; rewrite with a
+  full shelf).
+- [x] RA13 `host` **`/unload` edges (confirmed).** An unload whose client has gone still runs later
+  (`engine_worker/jobs.rs:64`), there is no timeout, and it holds one of the eight POST slots; the ninth
+  concurrent POST gets 503 without `Retry-After`, in OpenAI shape also on `/v1/messages`.
+- [x] RA14 `host` **Thinking budget and tool calls.** Suspected: a budget that runs out inside a tool call
+  opened before `</think>` appends the forced close to the call body (`budget.rs:85-112`); no test combines
+  the two. Confirmed, older than the range: `tool_choice: "required"` or a named function is ignored while
+  thinking is on (`api/prepare.rs:157`), and a misspelt function name returns 200.
+- [x] RA15 `host` **Benchmark output names the machine (confirmed).** `crates/benchrun/src/lib.rs:123,226,241`
+  write hostname, model path and argv, `bench-endpoint/main.rs:120,295` absolute workload paths, and
+  `CONTRIBUTING.md:17-18` asks for the file in public issues. Mesa and firmware versions come only from
+  `pacman -Q` (null elsewhere). `tools/compare-xtx.py:77-99` rejects baselines from before `50f309a`
+  (`host_cache_budget_bytes`, `resident_host_kv_bytes` not defaulted).
+- [x] RA16 `host` **Changelog, credit and documents (confirmed).** `CHANGELOG.md` has nothing since
+  `50f309a`: `POST /unload` and `pending`, `--ngram` / `AMD_ENGINE_NGRAM` / `--hash-weights` /
+  `--print-config`, `--image-strict-max` and `image_tokens`, `--shortlist` 1–4095 refused, delimiters by
+  token id, automatic 2048-token chunks, the #13 fix; line 33 links the old repository name. PR #12
+  (Lele7663) was closed without a comment, a changelog line or the `-s ours` merge; PR #11 has no
+  ours-merge either. `docs/benchmarks.md:197` says "default 1,024-token chunks"; the projector has no
+  download URL; the troubleshooting table has no shard errors; `bench/PROTOCOL.md` is public with private
+  script paths and a private result file name. One public commit (`fd3bb5f`, GitHub's merge button) carries
+  the profile name as author: a decision for the user, not a fix.
+- [x] RA17 `host` **CI passes without testing this range (confirmed).** Every test of
+  `crates/server/tests/http.rs` and the real-table n-gram tests return early without the model; the
+  `tools/tune` Python tests run nowhere; the features `xtx-sparse`, `blocking-wait`, `causal-prefill`,
+  `independent-prefill` and `kernel-tuning` are never compiled; `crates/model/tests/ngram.rs:105` creates a
+  41 GB sparse file on every `cargo test`.
+- [x] RA18 `host` **Server arguments and blocking handlers (confirmed).** `--idle-unload 0` unloads after
+  every request; a repeated flag keeps its first value; a value flag swallows the next flag (`--alias
+  --preload`); `--host ::1` fails; `--reasoning-budget 0` and `-1` die; `--device 9700` is read as index 9700
+  (`crates/gpu/src/pick.rs:116`); pipelines are created with `.expect()` inside recorders, so an unsupported
+  subgroup size panics mid-request (`matvec.rs:264,304,365`). `count_tokens` and `/apply-template` decode
+  images on the two-thread async runtime and stall every stream meanwhile.
 
 ---
 
@@ -648,8 +793,12 @@ Card work: one script and one ask per box that has `card`.
   evicted a 249,978-token parent with one resident slot. With two slots both the
   parent and a 180,000-token child resumed with one token to decode. Live HTTP
   bursts drained after 28 disconnects and 18 expected overload responses.
-- [ ] Complete the two-hour soak with one loaded process before promoting two-slot mode.
-  The longest partial run covered 3,752 requests and 761 seconds of active load.
+- [x] Complete the two-hour soak with one loaded process before promoting two-slot mode.
+  **Passed on the remote RX 7900 XTX, 2026-12-12.** One process completed 7,200 s of
+  active load after warmup. All 28,088 requests across 3,511 cycles passed, including
+  warmup. The host cache peaked at 3,118.67 MiB under the 4 GiB cap. See the
+  [soak measurements](research/2026-12-12-multi-agent-cache-audit.md#repeated-traffic).
+  Two slots remain opt-in.
 
 **Task B — the sweeps as one tuner**
 
@@ -4070,151 +4219,6 @@ then p += max(nx, ny)). Defaults as the llama.cpp route: 1024 tokens per image. 
   `--mmproj ~/Downloads/Qwen4-35B-A3B-mmproj-BF16.gguf` (262144, 1024 tokens per image); the binary was
   rebuilt after V10's change. README: the flag. Not run through llama-swap yet.
 
-## AV — Video and audio input (user request 2026-12-09)
-
-Asked for after section V: does the model take more than text and images, and if so, serve it.
-What is known on 2026-12-09, by reading only:
-- **Video: the model takes it.** The chat template has a `video` part (`<|vision_start|><|video_pad|>
-  <|vision_end|>`, token 248057), the tower's patch embedding is a Conv3D with two temporal slices
-  (`v.patch_embd.weight`, `.weight.1`; a still image feeds one frame to both, `research/01` §13), and
-  press coverage of the release names text, image and video input (a web search, the model card itself
-  not read). The reference build has the path: `tools/mtmd/mtmd.cpp` (`[QWEN_VIDEO]`: frames of one video
-  merged in pairs) and `mtmd-helper-video-ffmpeg.cpp` (`MTMD_VIDEO`, needs the `ffmpeg` binary), so
-  there can be an oracle. `research/01` has the video path as an outline only (§16, item 11).
-- **Audio: no encoder in the files here.** The vocabulary has `<|audio_start|>` 248070, `<|audio_end|>`
-  248071, `<|audio_pad|>` 248076 and four `tts_*` tokens, and the template renders an `audio` part, but
-  `Qwen4-35B-A3B-mmproj-BF16.gguf` declares `clip.has_vision_encoder` alone and the search found no
-  mention of audio input. Most likely vocabulary shared across the family. AV1 settles it.
-
-Section V's constraints hold: weights and scratch inside V's budget, a text-only sequence runs exactly
-today's pipelines, media enter through prefill chunks only, no http(s) fetch.
-
-- [x] AV1 `host` What the release contains, from the upstream repository itself (model card,
-  `config.json`, `preprocessor_config.json`, `video_preprocessor_config.json`, the list of weight
-  files): input modalities, the video defaults (fps, frame and pixel limits), and whether any audio
-  tower exists. **If there is none, audio ends here** with a line in the decisions log, and AV8 is void.
-  **Done 2026-12-09 (read from `Qwen/Qwen4-35B-A3B`, revision c93e56b8; `research/01` §13.4): text, image and
-  video; no audio tower, audio ends here.** `pipeline_tag: image-text-to-text`, "Causal Language Model with
-  Vision Encoder"; `model.safetensors.index.json` lists 1,466 tensors — language model 1,101, `model.visual`
-  333, `mtp` 31, `lm_head` 1 — and none for audio; `config.json` has no `audio_config`. The audio tokens exist
-  only in the tokenizer and in the compatibility chat template. Video defaults: `video_preprocessor_config.json`
-  has the pixel budget alone (4,096 … 25,165,824 pixels over all frames = at most 12,288 embeddings per video;
-  the card recommends 469,762,048 for long videos), fps 2 and 4 … 768 frames are `Qwen3VLVideoProcessor`'s
-  class defaults (transformers 5.26.0), `temporal_patch_size` 2.
-- [x] AV2 `host` Video spec: `research/01` §13.4 from the verified reading of the HF processor and of
-  mtmd — frame sampling, resize per frame under the video pixel budget, which two frames meet the two
-  Conv3D slices, tokens per frame pair, an odd last frame, the text between frames (timestamps:
-  `mtmd_video_template`), and the (t, y, x) positions of consecutive frame pairs and the advance of p
-  after a video. No [NV] left, as V1.
-  **Done 2026-12-09: `research/01` §13.4**, from mtmd and from upstream's `processing_qwen4.py`, transformers'
-  video processor and `modeling_qwen4_moe.py`; sampling, stamps, sequence and positions are confirmed by AV3's
-  dumps. In short: 2 frames per second, 4 … 768, `round(linspace)`; one frame size per video from the pixel
-  budget; frames 2k / 2k + 1 meet `weight` / `weight.1`, an odd last frame is the still-image form; per pair
-  `<%.1f seconds>` (the pair's midpoint, 6–8 tokens) + `<|vision_start|>` + nx · ny embeddings +
-  `<|vision_end|>`; every pair is placed as an image, p += max(nx, ny).
-  **Two things are not settled by reading, because llama.cpp and upstream differ** (§13.4's table): upstream
-  keeps the template's `<|vision_start|>` / `<|vision_end|>` around the whole video, mtmd has nothing there;
-  upstream hashes a video cell as `<|video_pad|>` 248057 in PLE, llama.cpp as 248056. The engine can do either
-  (it writes the text and the cell's token itself). AV5 builds llama.cpp's form for the gates and keeps both
-  as switches; which one is served is a question for AV6 / AV7.
-- [x] AV3 `host` Oracle dumps from llama.cpp CPU (`tools/vision/refs.sh` pattern, `refs/video/`): tower
-  embeddings, positions and logits after video + question for 2–3 synthetic clips (few frames, an odd
-  frame count, one at the frame limit). First check that `libmtmd.so` of `build-ref` was built with
-  `MTMD_VIDEO` and how frames reach it without ffmpeg (bitmaps marked `is_video`).
-  **Done 2026-12-09: `tools/vision/refs-video.sh` (CPU, 116 s), clips from `tools/vision/clips.py`, dumps in
-  `refs/video/`.** `build-ref` has `MTMD_VIDEO=ON`; the frames go in through mtmd's own decoder interface
-  (`vision-dump --video FILE.rgb W H N FPS`: a decoder that hands out raw frames), so sampling, stamps and
-  the pair merge are mtmd's, not the tool's — no ffmpeg, and therefore no scaled frames: every clip is at a
-  size mtmd takes as it is. `embd.bin` now holds all media chunks of a prompt.
-
-  | case | clip | sampled | cells (embeddings) | what it is for |
-  | --- | --- | --- | --- | --- |
-  | `pairs3`, `pairs3-v` | 160 × 96, 24 frames, 8 fps | 6 → 3 pairs of 5 × 3 | 80 (45) | pairs; `-v`: `patch_bias`, `inp_pos_emb`, `layer_out-*` per pair (`#k`) |
-  | `odd5`, `odd5-v` | 96 × 128, 20 frames, 8 fps | 5 → 2 pairs + 1 of 3 × 4 | 71 (36) | the odd last frame, ny > nx |
-  | `limit768` | 64 × 32, 800 frames, 2 fps | 768 → 384 pairs of 2 × 1 | 4,513 (768) | the frame limit, 3,745 logit rows |
-  | `big4` | 384 × 256, 16 frames, 8 fps | 4 → 2 pairs of 12 × 8 | 219 (192) | the lower frame limit, a larger grid |
-  | `pairs3-outer`, `big4-outer` | | | 82, 221 | upstream's wrapper around the video written into the prompt |
-  | `pairs3-fa`, `big4-fa` | | | | flash attention in the tower: the oracle's distance to itself |
-
-  Read from them: positions and stamps as §13.4 says. **The oracle is far from itself end to end:** the two
-  tower forms give embeddings 0.5–0.9 % apart (as for images), and the logits after the video then differ by
-  a mean KL of 0.53 (`big4`) and 0.85 (`pairs3`), top-1 equal on 26 of 35 rows — AV7's end-to-end threshold
-  has to come from that pair, the tower gate from the embeddings. **And a hint on the wrapper question:** on
-  `big4` the answer's first token is `<` (p 0.55, the model continues the stamps) in mtmd's form and
-  `<think>` with upstream's wrapper; on `pairs3` it is `<think>` in both. Two clips, no generation.
-  Not in the oracle: a clip that needs resizing (ffmpeg's scaler), the PLE token 248057 (llama.cpp cannot).
-- [x] AV4 `host` CPU reference: `crates/vision` with two different frames in the patch embedding and the
-  frame sequence; `Reference::forward` with the video positions; both against AV3.
-  **Done 2026-12-10 (`crates/reference/tests/video.rs`, 66 s of CPU; `refs/video/pairs3-lf` added to
-  `tools/vision/refs-video.sh`).** `vision::video`: `sample`, `frame_size`, `stamp`, `stamp_tokens` (no
-  tokenizer needed: `<` 27, a token per digit, `.` 13, ` seconds` 6283, `>` 29), `preprocess_frame`;
-  `Layout::cells(grid, token)` for a frame pair; `Vit::embed_pair` / `forward_pair` (first slice on the
-  first frame, second on the second; no second frame = the still-image form).
-  - `sequence_as_mtmd` (no model): all four clips — sampled frames, frame size, `media.txt`, the tokens
-    around every pair and every cell's position equal the oracle's.
-  - `tower_pairs`: the patch embedding of two different frames within 9.2e-8 of llama.cpp's
-    (`patch_bias#k`), every block from llama.cpp's input ≤ 3.0e-4, merger ≤ 5.7e-5; free-running 3.9–6.7e-3
-    with ggml's rounding, 4.5–7.6e-3 in plain f32; the odd last frame the same. The first frame in both
-    slices is 0.66–0.80 from the oracle: the second slice does read the second frame.
-  - `layers_after_video` (teacher-forced, the oracle's seven chunks of `pairs3`): worst residual
-    1.3e-3, layer-3 q / k ≤ 2.4e-5, PLE rows equal, and with every layer forced the logits equal
-    llama.cpp's to 1e-13 — positions, embedding rows and the PLE token of a video cell are right.
-  - `logits_after_video` (free-running) is the weak check and says so: mean KL 1.05 (`pairs3`) and 0.89
-    (`big4`) with ggml's rounding, 0.91 / 0.77 in f32, against llama.cpp's 0.85 / 0.53 to itself; the same
-    in one chunk and in the oracle's chunks. The cause is the prompt, not the video: on the ten text cells
-    before the first pair the reference's own two formats are up to 4.8 nats apart
-    (`prefix_sensitivity`) — the model does not know what follows `user\n<0.` in mtmd's form.
-    **For AV7:** an end-to-end KL gate on these clips cannot work; gate on the tower's embeddings and on
-    the layers. And one more hint for the wrapper question of §13.4 (not a result).
-- [x] AV5 `host` → `card` Engine: the patch-embed kernel with both slices (today (W0 + W1) · patch), a
-  video's frame pairs through the tower in batches that fit the prefill scratch, `<|video_pad|>` rows
-  and positions in `Session`, checkpoints and restore across a video. A text-only or image-only
-  sequence must run the pipelines of today.
-  **Done 2026-12-10 (`bench/results/AV5-20261210/`, three short card runs, 0 kernel amdgpu lines).**
-  - **Tower:** `Vit::encode_pair` / `encode_pair_in`. `vit_unfold` takes a second frame (48 column groups
-    per frame, K = 1,536) and the tiles hold one more matrix, `[W0 | W1]` (3.5 MB, behind the others); an
-    image and an odd last frame keep matrix 0 (the summed slices) and K = 768. **An image is the same bits
-    as before:** the embeddings' hash of the five image cases, both weight homes, equal on the tree
-    without the change and with it. `--test vit_video`: the pairs of three clips against the fp32
-    reference 7.3e-4 … 3.1e-3 (cosine ≥ 0.999995; against llama.cpp's CPU rows 4.5e-3 … 1.3e-2); one
-    frame alone or the two swapped are > 5e-2 away. A pair costs 6–12 ms with the weights on the card,
-    37–42 ms streamed (15 … 96 embeddings).
-  - **Session:** nothing new was needed — to the language model a frame pair is an image: one
-    `ImageCells` per pair, the stamps and delimiters between them text. `Plan` (and the reference's
-    `embed`) now take cells of `<|video_pad|>` as well as `<|image_pad|>`, so both forms of §13.4 run;
-    unit test `video_plan` (positions as `vision::Layout`, identity per pair, rows of a chunk across two
-    pairs, no checkpoint inside a pair).
-  - **End to end, `--test vit_llm video_prompt`** (F16 K/V, 65536, streamed tower; `pairs3` in both
-    forms, `big4`): plain = speculative on 32 tokens; a second turn reuses the video's cells (87 of 99,
-    89 of 101, 226 of 238); another second pair reuses 0 (≤ the cells before it: these prompts have no
-    checkpoint before the pair); the logits of the continued session equal a fresh one's. Last-row KL of
-    the GPU against the fp32 reference on the same rows: 2.8e-1, 6.3e-8, 3.6e-3 — with the reference's
-    own two formats 3.6e-1 … 1.2 apart on that row, so no threshold is asserted (AV4's finding); with the
-    GPU tower's rows 1.2e-1, 3.9e-1, 8.0e-1. `image_prompt` and `text_same_bits` pass as before.
-  - **Not built:** batches of pairs. Every pair is one encode of its own (it fits the scratch like an
-    image); a streamed encode has ≈ 30 ms of weight copies whatever its size, so a long video wants
-    several pairs per pass — attention then has to stay inside a pair. AV7 measures first.
-**AV6 and AV7 parked 2026-12-10 (user): this is a coding engine, and a video file needs a decoder (an
-`ffmpeg` subprocess) that nobody who uses the repository should have to install. What is built stays
-— the reference, the tower's frame pairs, the session in both prompt forms; a text or image request
-does not touch any of it. To take it up again: AV6's two decisions (frames from the client need no
-decoder; which prompt form), then AV7.**
-- [ ] AV6 `host` Server: a `video` / `video_url` content part. **Decision for the user before building:**
-  (a) a list of frames as image data URIs — no decoder, the client samples; (b) a video file as data
-  URI or local path decoded by an `ffmpeg` subprocess, as mtmd does — a runtime dependency. Suggested:
-  (a) first. Limits (`--video-max-frames`, tokens per frame) with the defaults AV1 finds; a prompt of
-  n frames costs n / 2 × tokens per pair of context, so the limit is a context decision too.
-  From AV1 / AV2 (2026-12-09): upstream's defaults are 2 fps, 4 … 768 frames and at most 12,288 embeddings
-  per video, plus 8–10 text cells per pair (≤ 3,840 at 384 pairs). With (a) the client's frames carry no
-  time: the part needs an `fps` (or the stamps) beside the frames — HF assumes 24 if it is missing. A second
-  decision belongs here: the form of §13.4's table that is served (wrapper around the video, PLE token).
-- [ ] AV7 `card` Gates and speed: tower and end-to-end KL against AV3, encode ms per frame pair and for
-  a clip at the frame limit, text and image requests unchanged (bits and speed), `two_turns` across a
-  video; then the `amd-engine` route, README, decisions log.
-- [x] AV8 `host` Audio — **void 2026-12-09: AV1 found no audio tower upstream.** Was: only if AV1 finds one: convert it (the mmproj here has
-  none), then spec, oracle, CPU reference, kernels and server part as V1–V9 did for vision. Write its
-  boxes then, not before.
-
 ## F — Prefill toward 3,500 tok/s (research/09, 2026-12-09)
 
 2026-12-12 · [R9700 prefill experiments](research/2026-12-12-prefill-r9700.md).
@@ -4661,9 +4665,17 @@ costs ≈ 1.1e-2 mean KL against the float oracle; F16 does not fit at 131072).
   requests above.
   The session's change (48 lines in `api.rs`, 32 in `tests/http.rs`) is in `session.diff`, not in
   the tree: the user's call. Its builds did not show in the decode rates (8 s of tool time).
-- [ ] G3 `card` Soak: 2 hours of agent traffic; VRAM flat, host memory under the 4 GiB park budget + 24
+- [x] G3 `card` Soak: 2 hours of agent traffic; VRAM flat, host memory under the 4 GiB park budget + 24
   checkpoints, no desktop stutter, clean recovery from cancelled requests. (old 9.4)
   To look at here (N5, 2026-12-10): GTT 3,133 → 11,242 MiB over six long prompts that replaced each other at 262144.
+  **Closed by user decision, 2026-12-13, with partial results.** Neither attempt ran
+  for two hours. The original client stalled reading a stream. With the corrected
+  client (`ac6af62`), the first 119 logged requests on the remote RX 7900 XTX included
+  nine confirmed disconnects with nine successful retries and zero server failures.
+  The last confirmed reply was at 957.6 s before SSH disconnected.
+  At 262144 with vision, the first process had 3,770 MiB free in the host heap, below
+  the 4 GiB reserve. The retry recorded 47 parking refusals and zero checkpoints by
+  the 119th request. Desktop responsiveness was unobserved.
 - [x] G4 `card` Final table against the baseline, both rerun with the same 5 seeds, per workload and context
   with the spread; into `research/00`. (old 9.3)
   **Void 2026-12-09 (user), not run:** no further comparison with llama.cpp — the engine is ahead on every
@@ -5058,3 +5070,5 @@ operating point. Seven ideas from the records; two needed card runs, both closed
 | 2026-12-11 | MA5: the shelf no longer counts the parked sequence that comes back beside the one that takes its place, and thins checkpoints before it releases a sequence — two agents 113.9 → 46.0 s, three 205.8 → 65.0 s, 0.4 % of the prompt tokens read again | `bench/results/MA5-20261211/`: `two_agents_alternate` bit-equal to fresh runs, block G; the single session unchanged |
 | 2026-12-11 | MA2: `--seqs 2`, two sequences resident on the card memory of one; a turn of 70 tokens in a second conversation starts after 79–87 ms at 20–118K instead of 118–195 ms, two agents 46.1 → 44.8 s without a park; one agent alone 1.4 % slower on the smaller ring; default stays 1 | `bench/results/MA2-20261211/`: `two_resident` bit-equal to each conversation alone in four configurations, the same text on 15 / 15 at `--seqs 1` and 2, block G, `switch.py` |
 | 2026-12-11 | MA3 built on the user's word: two jobs at once at `--seqs 2`, windows shared by two sequences (2 + 2), every job's tokens its own alone. Bar not met: two agents 44.29 s against 44.83 in turn (−1.2 %, bar −15 %); two clients with 512-token answers −6.0 %. Sharing the card from the first token was worse (46.5 s, 61.9 with pauses), so a short answer goes first and only a long one shares | `bench/results/MA3-20261211/`: `duo two_agents_equal_solo` in three configurations, the same text on 15 / 15 and 30 / 30, block G under three schedules; `spec_equals_plain` not run on the rewritten loop |
+| 2026-12-17 | Removed the unfinished video path, fixtures and tests. The vision tower handles still images. | The unused frame-pair path required extra buffers and weights. All ten image embedding hashes match the local XTX baseline. |
+| 2026-12-17 | H20 Side keeps the main template and retries serially on a missing or unusable checkpoint. | With the default effort, the long-prompt test now shares 4,645 of 4,648 tokens, up from 9. |

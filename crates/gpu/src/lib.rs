@@ -14,18 +14,18 @@
 //!   upload and [`Gpu::new`] fails with [`Error::DeviceLost`]. Transfers are checked against their buffers
 //!   when they are recorded.
 
-use ash::vk;
-use std::ffi::CStr;
-use std::fmt;
-use std::marker::PhantomData;
+#[cfg(not(test))]
+#[macro_use(eprintln)]
+extern crate stdio;
 
-/// SPIR-V of every shader in `kernels/`, one `pub const NAME: &[u8]` each.
-pub mod kernels {
-    include!(concat!(env!("OUT_DIR"), "/kernels.rs"));
-}
+use ash::vk;
+use std::{ffi::CStr, fmt, marker::PhantomData};
 
 mod error;
+pub mod kernels;
+mod matrix;
 mod memory;
+pub use matrix::window_prefill;
 mod pick;
 pub use error::{Error, Result, lost};
 use error::{FAULT_EXT, VkCtx, check_lost, vk_error};
@@ -33,6 +33,8 @@ pub use memory::*;
 pub use pick::{DeviceInfo, devices, select_device, validate_device};
 mod exec;
 mod staging;
+#[cfg(feature = "transfer-profile")]
+mod transfer;
 pub use staging::*;
 mod record;
 pub use record::*;
@@ -96,14 +98,20 @@ pub struct Gpu {
     query_pool: vk::QueryPool,
     layout: vk::PipelineLayout,
     mem_props: vk::PhysicalDeviceMemoryProperties,
+    /// Physical device type reported by Vulkan, used for the shared RAM check.
+    pub integrated: bool,
     memory_types: [Option<u32>; 3],
     /// Nanoseconds per timestamp tick.
     pub ts_period_ns: f64,
     pub name: String,
+    pub driver_version: u32,
     priority: bool,
+    admission: Admission,
     /// `/sys/bus/pci/devices/<address>` of this card (from `VK_EXT_pci_bus_info`): the kernel's VRAM
     /// counters, which bound [`Gpu::budget`] for the device heap.
     sysfs: Option<std::path::PathBuf>,
+    #[cfg(feature = "transfer-profile")]
+    transfers: std::cell::Cell<transfer::Transfers>,
     /// Host time spent in [`Gpu::run`] so far (TODO B4).
     clock: std::cell::Cell<HostClock>,
     /// Bytes held per heap ([`Gpu::held`], TODO B9).
@@ -148,6 +156,22 @@ impl std::ops::AddAssign for HostClock {
     }
 }
 
+/// Vulkan handles have explicit destruction. Until Gpu owns them, unwind
+/// partial initialization in reverse order on every error path.
+struct Rollback<F: FnOnce()>(Option<F>);
+impl<F: FnOnce()> Rollback<F> {
+    fn disarm(mut self) {
+        self.0.take();
+    }
+}
+impl<F: FnOnce()> Drop for Rollback<F> {
+    fn drop(&mut self) {
+        if let Some(cleanup) = self.0.take() {
+            cleanup();
+        }
+    }
+}
+
 impl Gpu {
     /// Opens the RDNA3 card (developed on the RX 7900 XTX) with a compute-only queue.
     pub fn new() -> Result<Gpu> {
@@ -155,7 +179,7 @@ impl Gpu {
         unsafe {
             let entry = ash::Entry::load().map_err(|e| Error::Loader(e.to_string()))?;
             let app = vk::ApplicationInfo::default()
-                .application_name(c"amd-engine")
+                .application_name(c"crimson")
                 .api_version(vk::API_VERSION_1_3);
             let instance = entry
                 .create_instance(
@@ -163,6 +187,7 @@ impl Gpu {
                     None,
                 )
                 .ctx("vkCreateInstance")?;
+            let undo_instance = Rollback(Some(|| instance.destroy_instance(None)));
             let pdev = pick::choose(&instance)?;
             let mut driver = vk::PhysicalDeviceDriverProperties::default();
             let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut driver);
@@ -172,7 +197,7 @@ impl Gpu {
                 .to_string_lossy()
                 .into_owned();
             eprintln!(
-                "amd-engine: {name}, {} {} (driver {:#x}), glslang {}",
+                "crimson: {name}, {} {} (driver {:#x}), glslang {}",
                 CStr::from_ptr(driver.driver_name.as_ptr()).to_string_lossy(),
                 CStr::from_ptr(driver.driver_info.as_ptr()).to_string_lossy(),
                 props.driver_version,
@@ -204,10 +229,15 @@ impl Gpu {
                     pci.pci_domain, pci.pci_bus, pci.pci_device, pci.pci_function
                 ))
             });
-            if let Some((e, purpose)) = pick::REQUIRED.iter().find(|(e, _)| !has(e)) {
+            let required = pick::REQUIRED
+                .into_iter()
+                .filter(|(ext, _)| !window_prefill() || *ext != c"VK_KHR_cooperative_matrix")
+                .collect::<Vec<_>>();
+            if let Some((e, purpose)) = required.iter().find(|(e, _)| !has(e)) {
                 return Err(pick::missing(e, purpose, &name));
             }
-            let mut exts: Vec<_> = pick::REQUIRED.iter().map(|(e, _)| e.as_ptr()).collect();
+            matrix::check(&entry, &instance, pdev, driver.driver_id)?;
+            let mut exts: Vec<_> = required.iter().map(|(e, _)| e.as_ptr()).collect();
             let priority = has(c"VK_EXT_memory_priority");
             if priority {
                 exts.push(c"VK_EXT_memory_priority".as_ptr());
@@ -261,13 +291,16 @@ impl Gpu {
             if priority {
                 dci = dci.push_next(&mut fprio);
             }
-            dci = dci.push_next(&mut fcm);
+            if !window_prefill() {
+                dci = dci.push_next(&mut fcm);
+            }
             if fault {
                 dci = dci.push_next(&mut ffault);
             }
             let device = instance
                 .create_device(pdev, &dci, None)
                 .ctx("vkCreateDevice")?;
+            let undo_device = Rollback(Some(|| device.destroy_device(None)));
             let queue = device.get_device_queue(queue_family, 0);
             let cmd_pool = device
                 .create_command_pool(
@@ -277,6 +310,7 @@ impl Gpu {
                     None,
                 )
                 .ctx("vkCreateCommandPool")?;
+            let undo_commands = Rollback(Some(|| device.destroy_command_pool(cmd_pool, None)));
             let query_pool = device
                 .create_query_pool(
                     &vk::QueryPoolCreateInfo::default()
@@ -285,6 +319,7 @@ impl Gpu {
                     None,
                 )
                 .ctx("vkCreateQueryPool")?;
+            let undo_queries = Rollback(Some(|| device.destroy_query_pool(query_pool, None)));
             let pcr = [vk::PushConstantRange {
                 stage_flags: vk::ShaderStageFlags::COMPUTE,
                 offset: 0,
@@ -296,6 +331,7 @@ impl Gpu {
                     None,
                 )
                 .ctx("vkCreatePipelineLayout")?;
+            let undo_layout = Rollback(Some(|| device.destroy_pipeline_layout(layout, None)));
             let mem_props = instance.get_physical_device_memory_properties(pdev);
             let find = |h: Heap| {
                 (0..mem_props.memory_type_count).find(|&i| {
@@ -306,7 +342,12 @@ impl Gpu {
             };
             let memory_types = [find(Heap::Device), find(Heap::Bar), find(Heap::Host)];
             let fault = fault.then(|| ash::ext::device_fault::Device::new(&instance, &device));
-            Ok(Gpu {
+            undo_layout.disarm();
+            undo_queries.disarm();
+            undo_commands.disarm();
+            undo_device.disarm();
+            undo_instance.disarm();
+            let gpu = Gpu {
                 _entry: entry,
                 instance,
                 device,
@@ -317,16 +358,29 @@ impl Gpu {
                 query_pool,
                 layout,
                 mem_props,
+                integrated: props.device_type == vk::PhysicalDeviceType::INTEGRATED_GPU,
                 memory_types,
                 ts_period_ns: props.limits.timestamp_period as f64,
                 name,
+                driver_version: props.driver_version,
                 priority,
+                admission: Admission::new(driver.driver_id),
                 sysfs,
+                #[cfg(feature = "transfer-profile")]
+                transfers: Default::default(),
                 clock: Default::default(),
                 held: Default::default(),
                 fault,
                 _single_thread: PhantomData,
-            })
+            };
+            if std::env::var_os("AMD_ENGINE_GPU_REPORT").is_some() {
+                eprintln!(
+                    "Vulkan device={:#x} type={:?} api={:#x}",
+                    props.device_id, props.device_type, props.api_version
+                );
+                gpu.report_heaps();
+            }
+            Ok(gpu)
         }
     }
 }

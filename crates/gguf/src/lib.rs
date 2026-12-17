@@ -5,6 +5,10 @@
 //! Tensor data starts at the next multiple of `general.alignment` (default 32) after the infos;
 //! each tensor offset is relative to that start. `dims[0]` is the innermost (row) length.
 
+#[cfg(not(test))]
+#[macro_use(eprintln)]
+extern crate stdio;
+
 use memmap2::Mmap;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -235,7 +239,17 @@ impl GgufFile {
         let mmap = unsafe { Mmap::map(&file)? };
         let mut lanes = vec![file];
         for _ in 1..READ_LANES {
-            lanes.push(File::open(&path)?);
+            let lane = File::open(&path)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let a = lanes[0].metadata()?;
+                let b = lane.metadata()?;
+                if (a.dev(), a.ino(), a.len()) != (b.dev(), b.ino(), b.len()) {
+                    return bad("shard replaced while opening, retry with stable files");
+                }
+            }
+            lanes.push(lane);
         }
         let mut r = Reader { b: &mmap, p: 0 };
         if r.take(4)? != b"GGUF" {

@@ -2,7 +2,10 @@
 use model::gguf::{locate, shard_paths};
 use serde_json::Value;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::symlink;
+#[cfg(windows)]
+use std::os::windows::fs::symlink_file as symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -18,7 +21,7 @@ impl Folder {
     }
 
     fn server(&self) -> Command {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_amd-engine-server"));
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_crimson-server"));
         cmd.current_dir(&self.0)
             .arg("--print-config")
             .env("HOME", &self.0)

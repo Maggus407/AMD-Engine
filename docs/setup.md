@@ -44,13 +44,106 @@ Compare both hashes with the table. The image projector is optional.
 For vision, download the optional [BF16 projector](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/mmproj-BF16.gguf?download=true).
 Save it as `models/Qwen4-35B-A3B-mmproj-BF16.gguf` and pass that path to `--mmproj`.
 
-The engine searches `./models/`, the build checkout's `models/` directory,
-`$XDG_DATA_HOME/amd-engine/` (usually `~/.local/share/amd-engine/`)
-and `~/Downloads/`. Use `--model FILE` or `AMD_ENGINE_MODEL=FILE` to specify another path. The second shard is found beside
-the first.
+## Model selection
+
+The server and CLI use `--model` first, then `AMD_ENGINE_MODEL`. Either can point to
+the first shard or a directory. An explicit path limits the search to that location.
+
+With neither set, the engine looks in `./models/`, the build checkout's `models/` directory (source builds only),
+then `$XDG_DATA_HOME/amd-engine/`
+(usually `~/.local/share/amd-engine/`). In `~/Downloads/` it checks only the original
+filename listed above. To scan another folder, use `--model /path/to/folder`.
+
+The portable bundles from `tools/pack-xtx.sh` omit all build-checkout fallbacks.
+Use `AMD_ENGINE_WORKLOADS` or `./bench/workloads/` for named prompts. For
+the sample prompts extracted beside the executables, set
+`AMD_ENGINE_WORKLOADS="$PWD"` in that directory. The default benchmark output
+is relative to the working directory. Git commit and dirty status in the
+benchmark environment are unknown there. Record the bundle checksum and
+`crimson --version` with the run.
+
+Keep both shards together with the same prefix and the endings `-00001-of-00002.gguf`
+and `-00002-of-00002.gguf`. The loader checks the architecture, dimensions and tensor
+layout before selecting a profile. A folder with one compatible pair can also contain
+other models. If two pairs match, choose one with `--model FILE`. If a model is present
+but incomplete or incompatible, the engine reports the problem instead of silently
+switching to another directory. Projectors and DFlash drafts alone do not select a model.
+
+Only the Qwen4-35B-A3B Unsloth `UD-IQ4_XS` layout is supported. Run
+`crimson server --print-config` to see the file and [resolved settings](server.md#automatic-defaults)
+without opening the GPU.
 
 The first shard includes the draft (MTP) block updated on 2026-12-07. A download from before (`513d029c…`) runs too, with fewer accepted drafts and
-so a lower decode speed. `amd-engine info` identifies the revision.
+so a lower decode speed. `crimson info` identifies the revision.
+
+### Offline operation and storage
+
+With the files already present, run the following in the release directory.
+
+```sh
+./crimson --offline --model "$AMD_ENGINE_MODEL" doctor --json
+./crimson server --offline --model "$AMD_ENGINE_MODEL" --print-config
+./crimson server --offline --host 127.0.0.1 --port "$PORT" --seqs 1 --spec 0
+```
+
+The CLI and server print the selected path and source locally. Native agent
+inference uses the same server startup. The HTTP model listing only publishes
+the source label. The weights and table stay read-only and in place. Changing
+context, draft depth or projector takes a restart. No startup download,
+conversion or extraction is required. Keep mapped files stable until exit.
+The host table is already on shard two. A replacement still requires the
+complete original pair. GPU packing, shortlists and prefix caches live in
+memory. The driver may maintain its own shader cache. Set
+`MESA_SHADER_CACHE_DISABLE=true` to disable Mesa disk caching.
+
+Neither program connects to another machine, with or without an option. They have no
+provider, telemetry sender, update or download. `--offline` is stricter and means
+two different things:
+
+| Option | What it does | Inference |
+| --- | --- | --- |
+| `crimson server --offline` | Refuses to listen on anything but a numeric loopback address such as `127.0.0.1` or `::1`. `localhost` is refused because it needs a lookup | works |
+| `crimson agent … --offline` | Answers [status questions](harness/README.md#local-control) from a saved session outside Git. No server request and no other program | refused |
+| `crimson --offline doctor` and other model commands | Nothing changes, they use no network anyway | none |
+
+For local work without the Internet start the server with `--offline` and leave the option
+out for the agent. Clients of the server control their own tools and network. The flag is an
+application policy, with no OS isolation guarantee for drivers or clients.
+
+What happens without a command of yours:
+
+| When | What |
+| --- | --- |
+| You run `crimson` in a terminal | It reuses the Crimson listener on 127.0.0.1:8090 or starts the adjacent `crimson-server` on loopback. A server it starts closes with the terminal |
+| A session starts | The agent copies every accepted source file of the project into the session store, also files the model never reads |
+| The terminal is open | It reads the Git branch every five seconds and, without a server, tries 127.0.0.1 every two seconds. With `--trust-project` it counts changed lines, which can run Git filters of the project |
+| The model was used | It stays in VRAM until `/unload`, `/sleep`, `--idle-unload` or the end of the server |
+| The GPU is opened | Mesa may write its shader cache below `~/.cache` |
+
+Crimson installs no service, timer, autostart entry or updater.
+[How this was checked](harness/h00-06/side-effects.md).
+
+```sh
+./crimson storage
+./crimson cache list --json
+./crimson cache clean --dry-run --json
+./crimson cache clean --apply
+```
+
+On Linux these read the same inventory under `AMD_AGENT_HOME`
+(default `~/.local/state/amd-engine`) and the selected local model.
+`categories` sums files, bytes, disk blocks, protected and reclaimable blocks for history,
+objects, attachments, caches, copies from before an upgrade and weights. Many small files
+occupy far more blocks than bytes.
+`doctor` additionally validates the layout. Check
+`model_error` and `warnings` even on successful JSON
+output. Schema 1 reports each filesystem identity once, with owner UID,
+logical size, allocated bytes, use or skip reason, estimated reclaimable
+blocks and removed bytes. Shared extents and filesystem accounting can change
+actual free space. RAM and VRAM are null because no server is contacted.
+Pass the original model and table selections to inspect non-default files.
+This is a scoped inventory, so unrelated directories and driver caches stay
+outside it. See [measurements](resource-integrity-report.md).
 
 ## Choosing the host n-gram table
 
@@ -68,9 +161,9 @@ Q8_0 and Q5_1 **tables** remain unsupported. The `--kv` option controls a separa
 Check the selection without using a GPU.
 
 ```sh
-amd-engine --ngram /path/to/table.gguf quant-check
-amd-engine --ngram /path/to/table.gguf info
-amd-engine-server --ngram /path/to/table.gguf --print-config
+crimson --ngram /path/to/table.gguf quant-check
+crimson --ngram /path/to/table.gguf info
+crimson server --ngram /path/to/table.gguf --print-config
 ```
 
 The flag takes precedence over `AMD_ENGINE_NGRAM`. An invalid winning path
@@ -152,7 +245,9 @@ for the requirements on future formats.
 The RX 7900 XTX default keeps the main weights on the card. The experimental server flag
 `--host-expert-layers N` puts the routed expert matrices of the first N trunk layers in
 GPU-accessible host RAM. The GPU still computes the products. PCIe traffic can slow both
-prefill and decode substantially. No card switches to host experts automatically.
+prefill and decode substantially. The default is zero host layers. To try automatic
+placement, use [the experimental planner](rdna3-placement.md) with
+`--auto-host-experts --print-plan`. Inspect the result before attempting an upload.
 
 | Card | Example flags for testing | Weight VRAM | Additional host RAM |
 | --- | --- | ---: | ---: |
@@ -160,7 +255,8 @@ prefill and decode substantially. No card switches to host experts automatically
 | RX 7900 XT | `--ctx 65536 --kv q8 --host-expert-layers 12` | 14.22 GiB | 4.88 GiB |
 | RX 7800 XT | `--ctx 65536 --kv q8 --host-expert-layers 22` | 10.16 GiB | 8.94 GiB |
 
-These figures come from the weight placement plan. Leave room for the decoder, K/V cache,
+These figures come from the full weight placement plan with the draft block.
+With `--spec 0` the server omits the draft weights. Leave room for the decoder, K/V cache,
 desktop, host lookup table and staging buffers. Check the Vulkan host heap separately.
 The server requires another 1.125 GiB of host budget for staging and reserve when placing
 experts there. On a second XTX, 12 host layers passed upload verification and a short
@@ -175,8 +271,8 @@ Paste this into a coding agent (Claude Code, Qwen Code, …) started in an empty
 machine with the card:
 
 ```text
-Set up the AMD-Engine inference engine from
-https://github.com/Maggus407/AMD-Engine on this machine and get one chat completion out
+Set up the Crimson inference engine from
+https://github.com/Maggus407/Crimson on this machine and get one chat completion out
 of it. Work step by step and stop at the first step that fails; explain what failed instead of
 working around it.
 
@@ -203,7 +299,7 @@ Steps:
    put them or whether to download them; do not download 32 GB without asking. Check their SHA-256
    against docs/setup.md. Set AMD_ENGINE_MODEL to the first shard unless it is in one of the places
    the engine looks in.
-4. Run `target/release/amd-engine info` (no GPU) and show me the output.
+4. Run `target/release/crimson info` (no GPU) and show me the output.
 5. The scripts in tools/ assume the card is card1. If it is a different cardN here, tell me, and
    use the right path in every command you run.
 6. Ask me to pin the clocks:
@@ -211,7 +307,7 @@ Steps:
 7. After my go-ahead, check the upload:
    `cargo test --release -p engine --test load -- --ignored --nocapture`
    It must end with "mismatches []".
-8. Start `target/release/amd-engine-server --port 8090 --ctx 131072` in the background, wait for
+8. Start `target/release/crimson server --port 8090 --ctx 131072` in the background, wait for
    it to listen, send one chat completion with curl, and show me the answer and the `timings`
    block (tokens per second). Check `journalctl -k` for amdgpu messages afterwards.
 9. Ask me to restore the previous clock setting. Report versions, load time, decode speed and

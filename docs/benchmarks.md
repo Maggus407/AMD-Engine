@@ -93,7 +93,7 @@ target/release/bench-endpoint --prompts copy,long,reason --seeds 5 --n 512 --war
 ```
 
 For 250K, stop the first server. Start a fresh one with
-`target/release/amd-engine-server --ctx 262144 --preload`.
+`target/release/crimson-server --ctx 262144 --preload`.
 Run the following command in another terminal.
 
 ```sh
@@ -266,8 +266,8 @@ Each run processed one prompt and generated 512 tokens. Each length used two see
 | 128K (127,998 tokens) | 262144 | 279 tok/s | 2,483 tok/s | 52 s | not measured |
 | 250K (249,978 tokens) | 262144 | 260 tok/s | 1,926 tok/s | 130 s | not measured |
 
-The prefill and time-to-first-token columns were measured with `--prefill split`. With the default
-(`--prefill f16`) and the kernels used in these earlier runs (2,048-token chunks, cold):
+The prefill and time-to-first-token columns were measured with `--prefill split`. These earlier
+cold runs used `--prefill f16` and 2,048-token chunks.
 
 | Prompt | Server context | Prefill | Time to first token |
 | --- | --- | --- | --- |

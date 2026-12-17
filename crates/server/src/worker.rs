@@ -55,8 +55,39 @@ pub struct ImageInput {
     pub px: ImagePixels,
 }
 
+/// Short-lived scheduling hint. Never used for cache lookup or admission.
+#[derive(Clone, Copy)]
+pub struct SwarmPair {
+    pub group: [u8; 64],
+    pub role: u8,
+}
+
+impl SwarmPair {
+    pub fn siblings(self, other: Self) -> bool {
+        self.group == other.group && self.role != other.role
+    }
+}
+
+pub struct Scope {
+    pub owner: String,
+    pub side: Option<usize>,
+    pub tool_start: Option<u32>,
+}
+
+impl GenRequest {
+    pub fn side(&self) -> Option<usize> {
+        self.scope.as_ref().and_then(|s| s.side)
+    }
+}
+
 pub struct GenRequest {
+    pub scope: Option<Box<Scope>>,
+    pub checkpoint: bool,
+    pub swarm_pair: Option<Box<SwarmPair>>,
+    pub swarm: Option<Box<engine::spec::swarm::Hint>>,
     pub cache_prompt: bool,
+    /// Require the same prefill arithmetic as an empty session.
+    pub match_prefill: bool,
     pub prompt: Vec<u32>,
     /// The prompt's images, in order.
     pub images: Vec<ImageInput>,
@@ -120,6 +151,12 @@ pub struct GenStats {
 /// Where a request's prompt started and what keeping the sessions cost it (TODO DC2).
 #[derive(Default, Clone, Debug)]
 pub struct SessionTimes {
+    pub h20: Option<serde_json::Value>,
+    pub checkpoint: Option<serde_json::Value>,
+    pub pair_rounds: usize,
+    pub sibling_rounds: usize,
+    pub prefill_wait_s: f64,
+    pub swarm: Option<engine::spec::swarm::Decision>,
     /// "live", "checkpoint", "parked" or "reset" (`engine::spec::Resume`); empty when unknown.
     pub resume: &'static str,
     /// State checkpoints taken (prompt, generation, before a park) and their seconds.
@@ -154,6 +191,8 @@ pub struct SessionTimes {
 
 #[derive(Debug, Clone)]
 pub enum Failure {
+    /// Private fork declined before generation. A fresh request can run serially.
+    SideCheckpoint(String),
     /// The engine cannot take the request now (card busy, an earlier GPU error): 503.
     Unavailable(String),
     Internal(String),
@@ -185,4 +224,15 @@ pub enum Command {
         // Keep the command bounded even if the client disconnects before the worker gets to it.
         _slot: Arc<tokio::sync::OwnedSemaphorePermit>,
     },
+}
+
+impl Command {
+    /// Confirms a finished unload. The permit goes back first: whoever sees the answer may send the
+    /// next control request at once, and only one is admitted at a time.
+    pub fn unloaded(self) {
+        if let Self::Unload { done, _slot } = self {
+            drop(_slot);
+            let _ = done.send(());
+        }
+    }
 }

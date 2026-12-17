@@ -42,6 +42,7 @@ struct Script {
     max_tokens: Vec<usize>,
     sampling: Vec<Sampling>,
     cache_prompt: Vec<bool>,
+    match_prefill: Vec<bool>,
     seeds: Vec<Option<u32>>,
     /// Per job: (first cell, grid, content id) of every image.
     images: Vec<Vec<(usize, vision::Grid, u64)>>,
@@ -91,11 +92,18 @@ fn rig_with(
     wait: Duration,
     vision: Option<server::api::VisionApi>,
 ) -> Option<Rig> {
-    Some(scripted(&weights()?.model, ctx, reply, wait, vision))
+    Some(scripted(&weights()?.model, ctx, reply, wait, vision, false))
 }
 
 fn transport(reply: &str) -> Rig {
-    scripted(fixture::model(), 4096, reply, Duration::from_secs(3), None)
+    scripted(
+        fixture::model(),
+        4096,
+        reply,
+        Duration::from_secs(3),
+        None,
+        false,
+    )
 }
 
 fn scripted(
@@ -104,11 +112,15 @@ fn scripted(
     reply: &str,
     wait: Duration,
     vision: Option<server::api::VisionApi>,
+    h20_side: bool,
 ) -> Rig {
     let (tx, rx) = std::sync::mpsc::channel::<Command>();
     let mut app = App::new(m, ctx, tx, Arc::new(AtomicBool::new(false))).unwrap();
     app.stream_wait = wait;
     app.vision = vision;
+    if h20_side {
+        app.config["h20_side"] = json!(true);
+    }
     let app = Arc::new(app);
     let script = Arc::new(Mutex::new(Script {
         reply: reply.into(),
@@ -124,9 +136,9 @@ fn scripted(
                 ..
             } = match cmd {
                 Command::Gen(j) => j,
-                Command::Unload { done, .. } => {
+                unload @ Command::Unload { .. } => {
                     s.lock().unwrap().unloads += 1;
-                    let _ = done.send(());
+                    unload.unloaded();
                     continue;
                 }
             };
@@ -136,6 +148,7 @@ fn scripted(
                 s.max_tokens.push(req.max_tokens);
                 s.sampling.push(req.sampling);
                 s.cache_prompt.push(req.cache_prompt);
+                s.match_prefill.push(req.match_prefill);
                 s.seeds.push(req.seed);
                 s.images.push(
                     req.images
@@ -302,6 +315,86 @@ fn events(body: &str) -> Vec<String> {
 }
 
 const ANSWER: &str = "\nLet me think — größer.\n</think>\n\nHello, 世界! Done.";
+
+#[tokio::test]
+async fn greedy_tools_match_cold_prefill_with_or_without_caching() {
+    let r = transport("ok");
+    let mut body = json!({
+        "messages": user("Check the calendar."),
+        "tools": [{"type":"function", "function":{"name":"calendar","parameters":{"type":"object"}}}],
+        "temperature": 0.0,
+    });
+    for (cache, temp, choice) in [
+        (true, 0.0, "auto"),
+        (false, 0.0, "auto"),
+        (true, 0.7, "auto"),
+        (true, 0.0, "none"),
+    ] {
+        body["cache_prompt"] = json!(cache);
+        body["temperature"] = json!(temp);
+        body["tool_choice"] = json!(choice);
+        assert_eq!(chat(&r, body.clone()).await.0, StatusCode::OK);
+    }
+    assert_eq!(
+        r.script.lock().unwrap().match_prefill,
+        [true, true, false, false]
+    );
+}
+
+#[tokio::test]
+async fn private_side_requires_the_whole_explicit_output_reserve() {
+    let r = scripted(
+        fixture::model(),
+        4096,
+        "ok",
+        Duration::from_secs(3),
+        None,
+        true,
+    );
+    let mut body = json!({
+        "messages": user("Check the calendar."),
+        "metadata": {"session_id":"one","branch_id":"main"},
+        "max_tokens":4096,
+    });
+    // Ordinary requests retain the existing best-effort limit.
+    let (status, reply) = chat(&r, body.clone()).await;
+    assert_eq!(status, StatusCode::OK);
+    let room = 4096 - reply["usage"]["prompt_tokens"].as_u64().unwrap();
+    body.as_object_mut().unwrap().remove("max_tokens");
+    body["h20_side"] = json!(2048);
+    for key in ["max_tokens", "max_completion_tokens", "n_predict"] {
+        let mut req = body.clone();
+        req[key] = json!(room + 1);
+        let (status, error) = chat(&r, req.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(error["error"]["type"], "exceed_context_size_error");
+        req[key] = json!(room);
+        assert_eq!(chat(&r, req).await.0, StatusCode::OK);
+    }
+    assert_eq!(r.script.lock().unwrap().prompts.len(), 4);
+}
+
+#[tokio::test]
+async fn private_side_keeps_its_fork_when_main_uses_greedy_tools() {
+    let r = scripted(
+        fixture::model(),
+        4096,
+        "ok",
+        Duration::from_secs(3),
+        None,
+        true,
+    );
+    let mut body = json!({
+        "messages": user("Check the calendar."),
+        "tools": [{"type":"function", "function":{"name":"calendar","parameters":{"type":"object"}}}],
+        "metadata": {"session_id":"one","branch_id":"main"},
+        "temperature": 0.0,
+    });
+    assert_eq!(chat(&r, body.clone()).await.0, StatusCode::OK);
+    body["h20_side"] = json!(2048);
+    assert_eq!(chat(&r, body).await.0, StatusCode::OK);
+    assert_eq!(r.script.lock().unwrap().match_prefill, [true, false]);
+}
 
 #[tokio::test]
 async fn cache_prompt_false_reaches_worker() {
@@ -1699,7 +1792,7 @@ async fn images() {
     assert_eq!(shown.matches("<|image_pad|>").count(), 8);
     assert!(!shown.contains("text_image_pad"));
     assert_eq!(r.app.tok.encode(&shown, true).len() + 11, prompt.len());
-    // refused: URLs to fetch, broken data, a video part
+    // refused: URLs to fetch, broken data, an unsupported part
     let bad = async |content: Value| {
         let (s, v) = chat(
             &r,
@@ -1720,9 +1813,9 @@ async fn images() {
             .contains("image")
     );
     assert!(
-        bad(json!([{"type": "video_url", "video_url": {"url": "x"}}]))
+        bad(json!([{"type": "unknown_part"}]))
             .await
-            .contains("video_url")
+            .contains("unknown_part")
     );
     // min = max = 1024 (the route's setting): an upscaled image passes 1024 and is taken up to the cap
     let Some(route) = rig_vision(8192, "x", (1024, 1024)) else {
@@ -2038,6 +2131,10 @@ async fn literal_tags_in_generated_tokens() {
     }
 }
 
+#[path = "lq2/capture.rs"]
+mod lq2;
+#[path = "lq2/native.rs"]
+mod native;
 #[tokio::test]
 async fn chat_without_weights() {
     let r = transport("why</think>hello");
@@ -2094,4 +2191,105 @@ async fn timed_out_unload_cancels_the_queued_command() {
     );
     drop(queued);
     assert_eq!(post().await.unwrap().status(), StatusCode::GATEWAY_TIMEOUT);
+}
+
+#[tokio::test]
+async fn sleep_blocks_both_adapters_until_explicit_resume() {
+    let r = transport("ok");
+    assert_eq!(call(&r, "POST", "/sleep", None).await.0, StatusCode::OK);
+    let req = json!({"model":"amd-engine","max_tokens":20,"messages":user("hi")});
+    for path in ["/v1/chat/completions", "/v1/messages", "/chat/completions"] {
+        let (code, body) = call(&r, "POST", path, Some(req.clone())).await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        assert!(body.contains("engine_asleep") && body.contains("/resume"));
+    }
+    assert!(r.script.lock().unwrap().prompts.is_empty());
+    assert_eq!(call(&r, "POST", "/resume", None).await.0, StatusCode::OK);
+    assert_eq!(chat(&r, req).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn sleep_timeout_keeps_the_release_barrier_and_admission_closed() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut app = App::new(fixture::model(), 4096, tx, Arc::new(AtomicBool::new(true))).unwrap();
+    app.unload_timeout = Some(Duration::from_millis(5));
+    let service = router(Arc::new(app));
+    let post = |path: &str| {
+        service
+            .clone()
+            .oneshot(Request::post(path).body(Body::empty()).unwrap())
+    };
+    assert_eq!(
+        post("/sleep").await.unwrap().status(),
+        StatusCode::GATEWAY_TIMEOUT
+    );
+    let queued = rx.try_recv().unwrap();
+    let Command::Unload { done, .. } = &queued else {
+        panic!()
+    };
+    assert!(!done.is_closed());
+    assert_eq!(
+        post("/resume").await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+        post("/v1/chat/completions").await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    drop(queued);
+    assert_eq!(post("/resume").await.unwrap().status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn side_checkpoint_miss_has_a_distinct_error_before_or_during_streaming() {
+    for wait in [Duration::ZERO, Duration::from_secs(3)] {
+        let r = scripted(fixture::model(), 4096, "", wait, None, true);
+        r.script.lock().unwrap().fail = Some(Failure::SideCheckpoint("no checkpoint".into()));
+        let body = json!({"messages":user("hi"),"stream":true,
+            "h20_side":2048,"thinking_budget_tokens":-1,"max_tokens":512,
+            "metadata":{"session_id":"one","branch_id":"main"}});
+        let (status, body) = call(&r, "POST", "/v1/chat/completions", Some(body)).await;
+        let error: Value = if status == StatusCode::OK {
+            serde_json::from_str(events(&body).last().unwrap()).unwrap()
+        } else {
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+            serde_json::from_str(&body).unwrap()
+        };
+        assert_eq!(error["error"]["code"], 503);
+        assert_eq!(error["error"]["type"], "side_checkpoint_unavailable");
+    }
+}
+
+#[tokio::test]
+async fn private_side_streams_short_content_without_merging_the_head() {
+    let answer = "1234567890abcdefghij";
+    let r = scripted(
+        fixture::model(),
+        4096,
+        answer,
+        Duration::from_secs(3),
+        None,
+        true,
+    );
+    for side in [false, true] {
+        let mut body = json!({"messages":user("hi"),"reasoning_effort":"off","stream":true,
+            "metadata":{"session_id":"one","branch_id":"main"}});
+        if side {
+            body["h20_side"] = json!(2048);
+        }
+        let (s, b) = call(&r, "POST", "/v1/chat/completions", Some(body)).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        let parts: Vec<String> = events(&b)
+            .into_iter()
+            .filter(|x| *x != "[DONE]")
+            .filter_map(|x| {
+                let item: Value = serde_json::from_str(&x).unwrap();
+                item["choices"][0]["delta"]["content"]
+                    .as_str()
+                    .map(str::to_owned)
+            })
+            .collect();
+        assert_eq!(parts.concat(), answer);
+        assert_eq!(parts.len() > 1, side);
+    }
 }

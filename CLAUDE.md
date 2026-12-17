@@ -1,4 +1,4 @@
-# AMD-Engine
+# Crimson
 
 Own inference engine for exactly one model (Qwen4-35B-A3B, Unsloth UD-IQ4_XS, GGUF arch `qwen4exp`)
 on exactly one GPU (Radeon RX 7900 XTX, gfx1100) on this machine. Rust host, hand-written GPU kernels.
@@ -10,12 +10,12 @@ on exactly one GPU (Radeon RX 7900 XTX, gfx1100) on this machine. Rust host, han
 
 ## Hard rules
 
-- No GPU workload while a model is loaded in VRAM or while the user is working at the machine. Check VRAM first; `llm down` frees the card, `llm up` restores it.
+- Check VRAM first. Do not start a GPU workload while another model is loaded. Use `llm down` to free the card and `llm up` to restore it. Desktop activity does not block or pause GPU tests.
 - Do not modify `~/llama.cpp`, the working tree of `~/strata-Qwen/repo`, or the running `qwen4-35b` llama-swap route. Read Strata upstream with `git -C ~/strata-Qwen/repo show origin/main:<path>`. `~/llama.cpp-qwen4` is the reference build; adding build targets there is fine.
 - hipEngine is AGPL-3.0: ideas only, never code. llama.cpp and Strata (MIT) and hipfire (Apache-2.0) may be reused with attribution.
 - A kernel is not "faster" until it matches the CPU reference and, for any number-format change, passes the KL gate.
 - `sudo` needs the user's password: ask the user to run such commands with `! sudo …`.
-- Keep everything under `/home`. Context sizes are 65536, 131072 or 262144: the Qwen Code route (`amd-engine` in llama-swap) serves 262144 with the tiered K/V cache (TODO T2); tests, gates and benchmarks stay at 131072 (65536 for the F16 parity configuration) unless a box says otherwise.
+- Keep everything under `/home`. Context sizes are 65536, 131072 or 262144: the Qwen Code route (`crimson` in llama-swap) serves 262144 with the tiered K/V cache (TODO T2); tests, gates and benchmarks stay at 131072 (65536 for the F16 parity configuration) unless a box says otherwise.
 
 ## Publishing
 

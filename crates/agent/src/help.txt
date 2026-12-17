@@ -1,0 +1,70 @@
+crimson agent doctor|run|chat|resume|status|diff|cancel|apply|check
+crimson agent models list|inspect|doctor|calibrate [--json]
+  --profile engine|messages (alias for --adapter, choose the local worker with --port)
+  --render adapter|legacy|shadow (legacy and shadow require the engine protocol)
+  --workspace DIR --session NAME --backend http|native|replay --port 8090
+  --adapter engine|messages (HTTP only, messages requires text chat, /apply-template and /tokenize)
+  --no-tools (text responses only, refuse tool history)
+  --probe-json (doctor only, two small synthetic generations on the selected worker)
+  --calibrate (doctor only, six synthetic streamed requests on a dedicated local worker)
+  --mode read-only|isolated-edit --check python|make|node
+  --effort off|low|high|xhigh --seed 11 --seconds 900 --tokens 32768
+  --rounds 32 --per-call 8192 --non-stream --json --replay FILE
+  --offline (only models list or saved status outside Git, no server request or other program. Omit for inference
+    via 127.0.0.1. crimson server --offline allows inference on numeric loopback.)
+  --diagnostics (JSON on stderr)
+  --spec N (native draft depth, 0 disables MTP)
+  --checkpoint (native main branch, local run/chat/resume)
+  --attach FILE (repeatable) --reference --tool-overlap
+  --stable-tool-results (omit tool timing from new model messages)
+  --repo-tools (local paged search, byte-limited reads and artifact ranges)
+  --close-turns (reserve the final request and up to 512 tokens for a blocked or budget report)
+    Exit 0 means the command returned a result. Inspect status.ending and current check proof separately.
+  --edit-handles (isolated-edit only, write_file needs a complete read of an existing file)
+  --direct-intents (answer status, context and settings requests without the model)
+  --tool-routing off|core|all|rules|bm25|blink|hybrid|adaptive|shadow[:MODE] (default off)
+    Uncalibrated Blink, hybrid and adaptive rankings run in shadow with BM25 active.
+  --tool-cache k1|k2|k3|mixed --tool-k 5 --tool-budget 2048 --tool-catalog FILE
+  --tool-assets DIR (encoder, default AMD_DECISION_ASSETS) --tool-bundle DIR
+  --shadow BUNDLE (blink feature) --draft-context --draft-prefill (native)
+  run 'task'   apply relative/path    chat (one message per line, /quit exits)
+  /status /btw QUESTION /check /context /compact /attach FILE /tree /diff [ID] /pick ID@TARGET
+  /fork NAME /switch NAME /restore ID|last /recall [ID|compact [SOURCE]]
+  catalog list|explain ID|search TEXT|diagnose TEXT|revoke ID|allow ID (CLI only)
+  correct WORKFLOW TEXT (stop active swarm and pin a correction)
+  /merge NAME [INDEX | INDEX@ID [keep-both]]
+  /pin TEXT /unpin TEXT /draft TEXT /submit /swarm [--feature] TASK /swarm2 [--feature] TASK
+  model-switch PORT [engine|messages] [--dry-run|--apply] (also /model-switch in chat)
+    Default preview keeps session data local. --apply authorizes 127.0.0.1:PORT for this session.
+    Reopen without --port. Changing a shared HTTP session never unloads its server.
+  migrate [--dry-run | --apply] (CLI only, verify an existing session, dry run by default)
+  gc [--keep N] [--apply] (CLI only, preview by default)
+  Chat options include --tui, --plain, --ascii, --events, --trust-project, --control-tools.
+  Sessions stay unencrypted in ~/.local/state/amd-engine or AMD_AGENT_HOME. /clear and gc keep their text.
+  crimson storage shows what they occupy. Deleting the directory of a session deletes it.
+  Use --json for one result per input or --events for ordered JSON lines.
+  /help /sessions [FILTER] /new [NAME] /rename TITLE /session NAME /clear /snapshot
+  /engine [capabilities|refresh|undo] /model /effort LEVEL /profile [NAME]
+  /engine [plan] effort=low context=64k output=4096 temperature=0.5
+  /engine confirm ID   /engine thinking=512 swarm=off
+  /context results   /context omit KEY   /attachments   /attach @PATH   /detach ID
+  /plan TASK   /review TASK   /undo [KEY]   /permissions   /sleep   /wake
+  /skills [SOURCE/NAME|off|auto]   /mcp   /mcp inspect NAME   /mcp start NAME ID
+  /mcp list SERVER [FILTER]   /mcp load|unload|deny SERVER TOOL
+  /mcp allow|session|project|call SERVER TOOL JSON   /mcp stop SERVER
+  TUI keys and commands
+  Ctrl+P actions   F2 sessions   F3 context   F4 swarm   F5 engine   F6 extensions   F7 telemetry
+  Ctrl+O tools   Ctrl+R history   Up/Down recall   Ctrl+E editor   Ctrl+J newline   Ctrl+Z undo typing
+  Esc back or stop   Ctrl+C interrupt   Ctrl+D exit with empty draft   Tab complete
+  Enter send or queue   Alt+Enter correct text only   /queue edit   /copy last answer
+  Use chat for session actions. See docs/cli-tui.md for scopes and limitations.
+  Interactive TUI with an empty directory and empty snapshot saves generated files automatically.
+  Use --mode read-only to disable writes, or --mode isolated-edit for explicit apply.
+  Existing projects and scripts default to read-only. Checks execute only with --check.
+  /pin-id ID EVENT TEXT   /unpin-id ID EVENT   /recall lists IDs
+  Use a new EVENT for each change. Revoked pins stop applying. Old text can remain in history.
+  Live chat (opt-in AMD_H20_LIVE=explicit|rules|shadow with --tui or --events)
+  /status  /btw QUESTION  /side-cancel  /steer TEXT  /append TEXT  /queue TEXT
+  /before STEP TEXT   /withdraw STEP   /stop   /live-plan [JOB] New actions require normal permissions.
+  Live follow-ups cannot use external tools, conditional retries or automatic Git actions.
+  /live-resume JOB STEP resumes one unstarted queue entry after a stop. Inspect /live-plan first.
