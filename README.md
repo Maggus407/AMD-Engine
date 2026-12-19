@@ -7,7 +7,7 @@
 
 <p align="center">
   <strong>Run Qwen4-35B-A3B on a single Radeon. Work with your code from the terminal.</strong><br>
-  Up to 262,144 tokens of context on the RX 7900 XTX · Linux · Rust · Vulkan
+  Up to 524,288 tokens of context on the RX 7900 XTX · Linux · Rust · Vulkan
 </p>
 
 <p align="center">

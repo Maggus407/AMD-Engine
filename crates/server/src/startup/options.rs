@@ -42,10 +42,15 @@ impl Flags<'_> {
             opt.ctx = value
                 .parse()
                 .ok()
-                .filter(|n| matches!(n, 16384 | 32768 | 65536 | 98304 | 131072 | 262144))
+                .filter(|n| {
+                    matches!(
+                        n,
+                        16384 | 32768 | 65536 | 98304 | 131072 | 262144 | 393216 | 524288
+                    )
+                })
                 .unwrap_or_else(|| {
                     die(format!(
-                        "--ctx {value}: 16384, 32768, 65536, 98304, 131072 or 262144"
+                        "--ctx {value}: 16384, 32768, 65536, 98304, 131072, 262144, 393216 or 524288"
                     ))
                 });
         }
@@ -293,5 +298,18 @@ mod tests {
         Flags(&args).parking(&mut opt);
         assert_eq!(opt.park, test);
         assert_eq!(Options::serving().park, original);
+    }
+
+    #[test]
+    fn extended_contexts_and_ring() {
+        for ctx in [393216, 524288] {
+            let mut opt = Options::serving();
+            let a = ["--ctx".into(), ctx.to_string()];
+            assert_eq!(Flags(&a).cache(&mut opt), ctx);
+        }
+        assert_eq!(args::kv_hot(393216, "392192"), Ok(392192));
+        assert!(args::kv_hot(393216, "393216").is_err());
+        assert_eq!(args::kv_hot(524288, "523264"), Ok(523264));
+        assert!(args::kv_hot(524288, "524288").is_err());
     }
 }

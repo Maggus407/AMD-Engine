@@ -133,7 +133,7 @@ impl Runtime {
             ..
         } = *self;
         if !(1..=2).contains(&seqs)
-            || !(4096..=262144).contains(&ctx)
+            || !(4096..=524288).contains(&ctx)
             || !(attn::HOT_MIN..=ctx).contains(&hot)
             || !hot.is_multiple_of(1024)
             || chunk > decode::PF_MAX

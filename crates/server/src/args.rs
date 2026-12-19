@@ -22,14 +22,14 @@ Model and endpoint
   --print-config       print the selected model and settings as JSON and exit without using the GPU
   --host ADDR          address to listen on (127.0.0.1)
   --port N             port to listen on (8090)
-  --ctx N              context in tokens: 65536, 98304, 131072 or 262144 (131072); 16384 and 32768
-                       leave more VRAM to the desktop and have not been measured yet
+  --ctx N              context in tokens: 65536, 98304, 131072, 262144, 393216 or 524288 (131072);
+                       16384 and 32768 leave more VRAM to the desktop and have not been measured yet
   --seqs N             conversations kept on the card side by side, 1 or 2 (1). With 2 a request
                        that continues either of them starts without a copy, and two requests are
                        served at once (a long answer and the request behind it share the card;
-                       a third request waits). They share the card memory of one: at --ctx 262144
-                       each keeps 262144 tokens with a smaller part of them on the card, below
-                       that each has half of --ctx
+                       a third request waits). They share the card memory of one: above --ctx 131072
+                       each keeps the full context with a smaller part of it on the card; at 131072
+                       and below each has half of --ctx
   --device INDEX|NAME  the card to open, by its index in --list-devices or a part of its name.
                        Default: the RDNA3 Radeon card with the most VRAM. Any other card is
                        opened as asked and is unverified
@@ -72,8 +72,8 @@ Requests (both off by default)
 Generation (the defaults are the measured configuration)
   --kv q8|f16          K/V format. Defaults to f16 through --ctx 65536, q8 above it,
                        before dividing the context between sequences. Pin for comparisons.
-  --kv-hot N           GPU ring tokens per sequence at --ctx 262144. Multiple of 1024
-                       from 4096 to 261120. Larger rings require more VRAM.
+  --kv-hot N           GPU ring tokens per sequence at tiered contexts (above 131072). Multiple of
+                       1024 from 4096 to 1024 below --ctx. Larger rings require more VRAM.
   --spec N             draft tokens per round, 0 to 3 (2)
   --margins A,B[,C]    finite values matching --spec 2 or 3 (default 0.5,1). --no-margins disables the gate
   --call-margins A,B,C inside tool calls: 3 MTP drafts verified by these margins (0.5,1,2 with --suffix
@@ -245,10 +245,10 @@ pub fn address(host: &str, port: &str) -> String {
 /// start and not a panic at the first request.
 pub fn check_prefill_chunk() -> Result<(), String> {
     if let Ok(v) = std::env::var("KV_HOT")
-        && !matches!(v.parse::<u32>(),Ok(n) if (engine::attn::HOT_MIN..=262144).contains(&n) && n.is_multiple_of(1024))
+        && !matches!(v.parse::<u32>(),Ok(n) if (engine::attn::HOT_MIN..=524288).contains(&n) && n.is_multiple_of(1024))
     {
         return Err(format!(
-            "KV_HOT = {v}: expected a multiple of 1024 from 4096 to 262144"
+            "KV_HOT = {v}: expected a multiple of 1024 from 4096 to 524288"
         ));
     }
     if let Ok(v) = std::env::var("KV_SLOTS")
@@ -292,14 +292,14 @@ pub fn kv_format(ctx: u32, explicit: Option<&str>) -> Result<bool, String> {
 }
 
 pub fn kv_hot(ctx: u32, value: &str) -> Result<u32, String> {
-    if ctx != 262144 {
-        return Err("--kv-hot requires --ctx 262144".into());
+    if ctx <= 131072 {
+        return Err("--kv-hot requires a tiered --ctx above 131072".into());
     }
     value
         .parse::<u32>()
         .ok()
         .filter(|&n| (engine::attn::HOT_MIN..ctx).contains(&n) && n.is_multiple_of(1024))
-        .ok_or_else(|| format!("--kv-hot {value}: expected a multiple of 1024 from 4096 to 261120"))
+        .ok_or_else(|| format!("--kv-hot {value}: 4096 to {} in steps of 1024", ctx - 1024))
 }
 
 /// Validate against the mandatory resident planes before opening the device.
@@ -331,7 +331,7 @@ mod tests {
     fn kv_boundaries() {
         assert_eq!(kv_format(65536, None), Ok(false));
         assert_eq!(kv_format(98304, None), Ok(true));
-        for ctx in [65536, 98304, 131072, 262144] {
+        for ctx in [65536, 98304, 131072, 262144, 393216, 524288] {
             assert_eq!(kv_format(ctx, Some("q8")), Ok(true));
             assert_eq!(kv_format(ctx, Some("f16")), Ok(false));
         }

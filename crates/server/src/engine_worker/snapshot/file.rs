@@ -12,7 +12,7 @@ const LIMIT: u64 = 4 << 30;
 const HEADER: u64 = 8 + 32 + 4;
 
 pub(super) fn size(n: u32, payload: u64) -> Option<u64> {
-    (n <= 262144 && (1..=LIMIT).contains(&payload))
+    (n <= 524288 && (1..=LIMIT).contains(&payload))
         .then(|| HEADER + 4 * u64::from(n) + payload + 32)
         .filter(|&bytes| bytes <= LIMIT)
 }
@@ -157,7 +157,7 @@ mod tests {
             assert!(open(key, &ids).is_err());
         }
         assert!(size(3, LIMIT).is_none());
-        assert!(size(262145, 1).is_none());
+        assert!(size(524289, 1).is_none());
         let tmp = path.with_extension("ckpt.tmp");
         fs::write(&tmp, b"interrupted").unwrap();
         save_one();

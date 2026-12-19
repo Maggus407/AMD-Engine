@@ -217,10 +217,10 @@ most often needed:
 | `--ngram FILE` | Override the [host n-gram table](setup.md#choosing-the-host-n-gram-table). Takes priority over `AMD_ENGINE_NGRAM`. |
 | `--hash-weights` | Read the effective weights at startup to report SHA-256 values for benchmarks. Off by default. |
 | `--print-config` | preview the selected model and settings without loading the GPU |
-| `--ctx 65536 \| 98304 \| 131072 \| 262144` | context size (default 131072). `16384` and `32768` also leave more VRAM to the desktop. |
+| `--ctx 65536 \| 98304 \| 131072 \| 262144 \| 393216 \| 524288` | context size (default 131072). `16384` and `32768` also leave more VRAM to the desktop. |
 | `--kv q8 \| f16` | Defaults to F16 through 65,536 tokens and Q8 above that, before dividing the context between sequences. Pin the same format for comparisons. |
-| `--kv-hot N` | With `--ctx 262144`, set the number of GPU ring positions **per sequence**. Accepts multiples of 1,024 from 4,096 to 261,120. Leave unset for the shared VRAM budget. |
-| `--seqs 1 \| 2` | resident conversations (default 1). Experimental two-slot mode can run two text generations together. At 262144 each keeps the full context. Smaller contexts are split in half. |
+| `--kv-hot N` | With `--ctx` above 131072, set the number of GPU ring positions **per sequence**. Accepts multiples of 1,024 from 4,096 to 1,024 below `--ctx`. Leave unset for the shared VRAM budget. |
+| `--seqs 1 \| 2` | resident conversations (default 1). Experimental two-slot mode can run two text generations together. Above 131072 each keeps the full context. At 131072 and below the context is split in half. |
 | `--host ADDR`, `--port N` | where to listen (127.0.0.1, 8090) |
 | `--device INDEX\|NAME`, `--list-devices` | which card to open, if the default (the RDNA3 card with the most VRAM) is not the right one |
 | `--host-expert-layers N` | experimental host placement for routed expert weights, 0 to 40 (default 0) |
@@ -280,12 +280,13 @@ context). For example, use `--kv q8 --seqs 1` with both `--ctx 98304` and
 fixed as well.
 
 At `--ctx 262144 --kv q8` one sequence gets a 106,496-token GPU ring by
-default. Two sequences get 41,984 each. With spare VRAM, adding
-`--seqs 2 --kv-hot 65536` increases each ring to 65,536 positions at a
-combined cost of about 538 MiB extra VRAM. Host history still covers the
-full context. Larger rings also move the length at which parking hands
-over the host planes. The server can fail to load if the extra buffers
-exceed the GPU budget. Do not combine `--kv-hot` with the test variable
+default. Two sequences get 41,984 each. At `--ctx 393216` the defaults are
+98,304 and 33,792; at `--ctx 524288`, 90,112 and 26,624. Host history still
+covers the full context. Larger rings also move the length at which parking
+hands over the host planes. The server can fail to load if the extra buffers
+exceed the GPU budget. At `--ctx 262144`, adding `--seqs 2 --kv-hot 65536`
+increases each ring from 41,984 to 65,536 positions at a combined cost of
+about 538 MiB extra VRAM. Do not combine `--kv-hot` with the test variable
 `KV_HOT`.
 
 ### Prefill chunk size
@@ -340,6 +341,8 @@ For two long conversations and occasional side requests, see the
 
 At `--ctx 262144 --kv q8 --seqs 2` the resident KV planes alone require 5,984 MiB
 of RAM. A parked long conversation or a spare set of planes adds another 2,992 MiB.
+At `--ctx 393216` the resident pair requires 8,976 MiB (4,488 MiB per sequence);
+at `--ctx 524288`, 11,968 MiB (5,984 MiB each).
 Allow room for checkpoints and copies on top of that. The server rejects a host cache
 limit below the resident minimum before loading the model. During a request it can
 release unused buffers, skip a checkpoint or decline to park a conversation. A

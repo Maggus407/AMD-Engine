@@ -26,6 +26,9 @@ what changes for someone who uses the engine.
   listener policy, optional build features and the source of Side, Swarm and
   decision settings. Package builds reject unexpected Cargo features.
 
+- Added 393,216 and 524,288-token contexts on one card. `--kv-hot` now works
+  at any tiered context above 131,072. Tested with Q8 K/V on one RX 7900 XTX;
+  see the longer-context numbers in `docs/benchmarks.md`.
 - Added `POST /unload`, pending counts and per-sequence context reporting with contributions
   from [Lele7663 in PR #12](https://github.com/Maggus407/AMD-Engine/pull/12).
   Unloads have a separate queue and an optional `--unload-timeout`. A stopped worker
@@ -51,8 +54,8 @@ what changes for someone who uses the engine.
   paths. The comparison tool understands older host-cache metadata.
 
 - Added experimental `--seqs 2` for two resident conversations and overlapping
-  text generation. The default remains one. At `--ctx 262144` each conversation
-  keeps the full context. Smaller contexts are split between the two.
+  text generation. The default remains one. Above 131072 each conversation
+  keeps the full context. At 131072 and below the context is split between the two.
 - Fixed stale pending-request counts after worker loss and preserved the original
   engine error for queued work held by a preloaded worker. A cancelled prefill
   counts only the prompt tokens actually decoded. Added
