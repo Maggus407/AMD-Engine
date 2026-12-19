@@ -1,6 +1,9 @@
 //! The server's command line: usage text, `--help` / `--version`, and the check that every argument
 //! is one the server knows. The values themselves are read in `main`.
 
+mod env;
+pub use env::check_prefill_chunk;
+
 pub const USAGE: &str = "\
 crimson server: Qwen4-35B-A3B (UD-IQ4_XS) on a Radeon RX 7900 XTX behind an OpenAI-compatible endpoint
 
@@ -96,6 +99,8 @@ Environment
   PF_F16               prefill format when --prefill is omitted
   PF_MAX_TOK           prompt tokens per prefill chunk, a multiple of 64 up to 2048.
                        Default 2048 on RX 7900 XTX with f16 and enough VRAM, otherwise 1024.
+  PF_BATCH_TOK         prompt tokens whose routed experts run together, up to 8192; 0 = one
+                       chunk. Default 8192 or 4096 where chunks of 2048 are and VRAM allows.
 
 The model is opened at start and loaded into VRAM by the first chat request (--preload: at start).
 ";
@@ -236,35 +241,6 @@ pub fn address(host: &str, port: &str) -> String {
         format!("[{ip}]:{port}")
     } else {
         format!("{host}:{port}")
-    }
-}
-
-/// Check the prefill and cache overrides before decoder construction to report errors at
-/// start and not a panic at the first request.
-pub fn check_prefill_chunk() -> Result<(), String> {
-    if let Ok(v) = std::env::var("KV_HOT")
-        && !matches!(v.parse::<u32>(),Ok(n) if (engine::attn::HOT_MIN..=262144).contains(&n) && n.is_multiple_of(1024))
-    {
-        return Err(format!(
-            "KV_HOT = {v}: expected a multiple of 1024 from 4096 to 262144"
-        ));
-    }
-    if let Ok(v) = std::env::var("KV_SLOTS")
-        && !matches!(v.parse::<u32>(),Ok(n) if n==0 || (n.is_power_of_two() && (engine::attn::SLOTS_MIN..=131072).contains(&n)))
-    {
-        return Err(format!(
-            "KV_SLOTS = {v}: zero or a power of two from 2048 to 131072"
-        ));
-    }
-    let Ok(v) = std::env::var("PF_MAX_TOK") else {
-        return Ok(());
-    };
-    let max = engine::decode::PF_MAX;
-    match v.parse::<u32>() {
-        Ok(n) if n.is_multiple_of(64) && (64..=max).contains(&n) => Ok(()),
-        _ => Err(format!(
-            "PF_MAX_TOK = {v}: a multiple of 64 from 64 to {max}"
-        )),
     }
 }
 
